@@ -113,23 +113,12 @@ data class BookUiItem(
 ) {
     fun matches(key: String): Boolean {
         // 搜索词含汉字时预计算其简体形式，整次匹配只转换一次关键词
-        val simplifiedKey = if (key.any { it in '\u4E00'..'\u9FFF' }) {
-            ChineseUtils.t2s(key)
-        } else {
-            null
-        }
-        return nameMatches(book.name, key, simplifiedKey) ||
-                nameMatches(book.author, key, simplifiedKey) ||
-                nameMatches(book.originName, key, simplifiedKey) ||
-                displayTags.any { nameMatches(it, key, simplifiedKey) }
+        val simplifiedKey = ChineseUtils.simplifiedSearchKey(key)
+        return ChineseUtils.containsChineseVariant(book.name, key, simplifiedKey) ||
+                ChineseUtils.containsChineseVariant(book.author, key, simplifiedKey) ||
+                ChineseUtils.containsChineseVariant(book.originName, key, simplifiedKey) ||
+                displayTags.any { ChineseUtils.containsChineseVariant(it, key, simplifiedKey) }
     }
-}
-
-/** 原样大小写不敏感匹配；[simplifiedKey] 非空时再按简体归一匹配，实现简繁通搜。 */
-private fun nameMatches(text: String, key: String, simplifiedKey: String?): Boolean {
-    if (text.contains(key, true)) return true
-    if (simplifiedKey == null) return false
-    return ChineseUtils.t2s(text).contains(simplifiedKey, true)
 }
 
 fun BookShelfItem.toLightBook() = Book(
