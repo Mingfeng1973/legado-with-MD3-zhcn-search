@@ -20,6 +20,22 @@ object ChineseUtils {
         return ChineseUtils.t2s(content)
     }
 
+    /**
+     * 简繁通搜匹配：先按原样做大小写不敏感匹配；关键词含汉字时，再把双方归一到简体匹配。
+     * [simplifiedKey] 为关键词的简体形式，可由 [simplifiedSearchKey] 预计算后复用。
+     */
+    fun containsChineseVariant(text: String, key: String, simplifiedKey: String?): Boolean {
+        if (text.contains(key, true)) return true
+        if (simplifiedKey == null) return false
+        return t2s(text).contains(simplifiedKey, true)
+    }
+
+    /** 关键词含汉字时返回其简体形式，否则返回 null（纯英文/数字无需转换）。 */
+    fun simplifiedSearchKey(key: String): String? {
+        if (key.none { it in '\u4E00'..'\u9FFF' }) return null
+        return t2s(key)
+    }
+
     internal fun convertMapped(content: String, type: Int, projection: TextProjection?): String {
         if (projection == null) return if (type == 1) t2s(content) else s2t(content)
         if (type == 1 && !fixed) fixT2sDict()
