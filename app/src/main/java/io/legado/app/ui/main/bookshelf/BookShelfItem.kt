@@ -5,6 +5,7 @@ import io.legado.app.constant.BookType
 import io.legado.app.data.entities.Book
 import io.legado.app.domain.model.PrivateAccessState
 import io.legado.app.help.book.shouldOpenMangaReader
+import io.legado.app.utils.ChineseUtils
 import io.legado.app.utils.splitNotBlank
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
@@ -111,11 +112,24 @@ data class BookUiItem(
     val isPrivate: Boolean = false
 ) {
     fun matches(key: String): Boolean {
-        return book.name.contains(key, true) ||
-                book.author.contains(key, true) ||
-                book.originName.contains(key, true) ||
-                displayTags.any { it.contains(key, true) }
+        // 搜索词含汉字时预计算其简体形式，整次匹配只转换一次关键词
+        val simplifiedKey = if (key.any { it in '\u4E00'..'\u9FFF' }) {
+            ChineseUtils.t2s(key)
+        } else {
+            null
+        }
+        return nameMatches(book.name, key, simplifiedKey) ||
+                nameMatches(book.author, key, simplifiedKey) ||
+                nameMatches(book.originName, key, simplifiedKey) ||
+                displayTags.any { nameMatches(it, key, simplifiedKey) }
     }
+}
+
+/** 原样大小写不敏感匹配；[simplifiedKey] 非空时再按简体归一匹配，实现简繁通搜。 */
+private fun nameMatches(text: String, key: String, simplifiedKey: String?): Boolean {
+    if (text.contains(key, true)) return true
+    if (simplifiedKey == null) return false
+    return ChineseUtils.t2s(text).contains(simplifiedKey, true)
 }
 
 fun BookShelfItem.toLightBook() = Book(
