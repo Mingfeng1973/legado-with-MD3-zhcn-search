@@ -9,6 +9,7 @@ import io.legado.app.domain.gateway.BookSearchGateway
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.usecase.BookShelfKey
 import io.legado.app.ui.main.bookshelf.BookShelfItem
+import io.legado.app.utils.ChineseUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -57,10 +58,20 @@ class SearchRepositoryImpl(
 
     override fun searchBookshelf(query: String): Flow<List<BookShelfItem>> {
         val keyword = query.trim()
-        return if (keyword.isBlank()) {
-            flowOf(emptyList())
-        } else {
-            appDb.bookDao.flowBookShelfSearch(keyword)
+        if (keyword.isBlank()) return flowOf(emptyList())
+        // 中文关键词走 Kotlin 层简繁通搜过滤（SQL LIKE 不识别简繁）
+        val simplifiedKey = ChineseUtils.simplifiedSearchKey(keyword)
+        if (simplifiedKey == null) {
+            return appDb.bookDao.flowBookShelfSearch(keyword)
+        }
+        return appDb.bookDao.flowBookShelf().map { books ->
+            books.filter { book ->
+                ChineseUtils.containsChineseVariant(book.name, keyword, simplifiedKey) ||
+                        ChineseUtils.containsChineseVariant(book.author, keyword, simplifiedKey) ||
+                        ChineseUtils.containsChineseVariant(book.originName, keyword, simplifiedKey) ||
+                        ChineseUtils.containsChineseVariant(book.kind.orEmpty(), keyword, simplifiedKey) ||
+                        ChineseUtils.containsChineseVariant(book.customTag.orEmpty(), keyword, simplifiedKey)
+            }
         }
     }
 
