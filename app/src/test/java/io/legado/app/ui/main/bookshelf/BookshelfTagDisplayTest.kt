@@ -1,6 +1,7 @@
 package io.legado.app.ui.main.bookshelf
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,6 +55,37 @@ class BookshelfTagDisplayTest {
     fun `missing metadata creates no empty labels`() {
         assertTrue(book.copy(customTag = null, kind = " ,\n", wordCount = " ")
             .getDisplayTags().isEmpty())
+    }
+
+    @Test
+    fun `simplified key matches traditional book name`() {
+        val traditional = book.copy(name = "紅樓夢", author = "曹雪芹")
+        assertTrue(traditional.toUiItem().matches("红楼梦"))
+        assertTrue(traditional.toUiItem().matches("楼")) // 部分匹配同样通搜
+    }
+
+    @Test
+    fun `traditional key matches simplified book name`() {
+        assertTrue(book.copy(name = "红楼梦", author = "曹雪芹").toUiItem().matches("紅樓夢"))
+    }
+
+    @Test
+    fun `chinese variant search works on author origin and tags`() {
+        val item = book.copy(
+            author = "金庸",
+            originName = "筆趣閣",
+            customTag = "仙俠",
+        ).toUiItem()
+        assertTrue(item.matches("金庸")) // 作者：简体搜简体
+        assertTrue(item.matches("笔趣阁")) // 来源：简体搜繁体
+        assertTrue(item.matches("仙侠")) // 标签：简体搜繁体
+    }
+
+    @Test
+    fun `non chinese search keeps case insensitive behavior`() {
+        val item = book.copy(name = "Project Gutenberg").toUiItem()
+        assertTrue(item.matches("gutenberg"))
+        assertFalse(item.matches("missing"))
     }
 
     private val book = BookShelfItem(
