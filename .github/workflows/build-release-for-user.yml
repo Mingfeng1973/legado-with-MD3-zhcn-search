@@ -1,0 +1,62 @@
+name: Build Release APK for User
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare pinned UI forks
+        uses: ./.github/actions/prepare-ui-forks
+
+      - name: Clear 18PlusList.txt
+        run: echo "" > $GITHUB_WORKSPACE/app/src/main/assets/18PlusList.txt
+
+      - name: Remove Aliyun mirrors
+        run: sed -i '/maven.aliyun.com/d' settings.gradle
+
+      - name: Setup signing keystore
+        run: |
+          echo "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" | base64 -d > $GITHUB_WORKSPACE/app/my-release-key.jks
+          {
+            echo ""
+            echo "RELEASE_STORE_FILE=my-release-key.jks"
+            echo "RELEASE_STORE_PASSWORD=legado123"
+            echo "RELEASE_KEY_ALIAS=legado"
+            echo "RELEASE_KEY_PASSWORD=legado123"
+          } >> $GITHUB_WORKSPACE/gradle.properties
+
+      - name: Build Release (noR8) APK
+        run: |
+          chmod +x gradlew
+          bash scripts/run-gradle-with-retry.sh ./gradlew assembleAppCoreNoR8 -PenableAbiSplits=false --no-daemon --no-configuration-cache
+        env:
+          COMMIT_NUMBER: 1
+          APP_VERSION_NAME: 3.26.34-md3-zhcn
+
+      - name: Verify APK
+        run: |
+          ls -la app/build/outputs/apk/appCore/noR8/
+          find app/build/outputs/apk/appCore/noR8/ -name "*.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legado-release-apk
+          path: app/build/outputs/apk/appCore/noR8/*.apk
