@@ -60,6 +60,7 @@ import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isLocalTxt
+import io.legado.app.model.localBook.LocalBook
 import io.legado.app.help.book.isMarkdown
 import io.legado.app.help.book.isMobi
 import io.legado.app.help.book.removeType
@@ -2233,8 +2234,14 @@ class ReadBookViewModel(
     suspend fun loadAnnotationChapter(index: Int): Pair<String, String> {
         val book = ReadBook.book ?: return "" to ""
         val chapter = bookRepository.getChapter(book.bookUrl, index) ?: return "" to ""
+        // 本地书按需解析任意章节（不依赖正文是否已缓存），否则翻到未缓存章节会显示空内容
         val content = withContext(IO) {
-            BookHelp.getContent(book, chapter).orEmpty()
+            if (book.isLocal) {
+                LocalBook.getContent(book, chapter)
+                    ?: BookHelp.getContent(book, chapter)
+            } else {
+                BookHelp.getContent(book, chapter)
+            }.orEmpty()
         }
         return chapter.title to content
     }
