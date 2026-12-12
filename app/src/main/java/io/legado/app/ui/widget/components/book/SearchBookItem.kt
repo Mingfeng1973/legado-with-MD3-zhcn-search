@@ -185,7 +185,7 @@ fun SearchBookListItem(
                     text = book.name,
                     modifier = Modifier.weight(1f),
                     style = LegadoTheme.typography.titleSmall,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
 
