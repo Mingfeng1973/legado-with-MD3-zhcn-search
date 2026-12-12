@@ -31,11 +31,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
+import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.launch
@@ -75,19 +78,23 @@ private fun AnnotationFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 复用阅读菜单的强调色，日/夜自动切换
+    val isNight = ReadStyleResolver.isNightTheme()
+    val fabColor = Color(ReadBookConfig.durConfig.menuAccentColor(isNight = isNight)).copy(alpha = 0.75f)
+    val fabContent = if (fabColor.luminance() > 0.5f) Color.Black else Color.White
     Box(
         modifier = modifier
             .padding(end = 12.dp, bottom = if (expanded) 320.dp else 12.dp)
             .size(32.dp)
             .clip(CircleShape)
-            .background(LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+            .background(fabColor)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = stringResource(R.string.annotation_fab_label),
             style = LegadoTheme.typography.labelSmall,
-            color = LegadoTheme.colorScheme.onPrimaryContainer,
+            color = fabContent,
         )
     }
 }
@@ -121,11 +128,15 @@ private fun AnnotationPanel(
 
     LaunchedEffect(Unit) { load(chapterIndex) }
 
+    // 复用阅读菜单背景色，日/夜自动切换；文字取对比色
+    val isNight = ReadStyleResolver.isNightTheme()
+    val panelColor = Color(ReadBookConfig.durConfig.menuBgColor(isNight = isNight)).copy(alpha = 0.96f)
+    val panelContent = if (panelColor.luminance() > 0.5f) Color.Black else Color.White
     Column(
         modifier = modifier
             .fillMaxWidth()
             .height(300.dp)
-            .background(LegadoTheme.colorScheme.surfaceContainer)
+            .background(panelColor)
             .padding(horizontal = 16.dp),
     ) {
         if (ReadBook.book == null || chapterCount <= 0) {
@@ -136,6 +147,7 @@ private fun AnnotationPanel(
                     .height(160.dp)
                     .padding(16.dp),
                 style = LegadoTheme.typography.bodyMedium,
+                color = panelContent,
             )
         } else {
             val body = when {
@@ -146,6 +158,7 @@ private fun AnnotationPanel(
             Text(
                 text = body,
                 style = LegadoTheme.typography.bodyMedium,
+                color = panelContent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -181,6 +194,7 @@ private fun AnnotationPanel(
                             chapterCount,
                         ),
                         style = LegadoTheme.typography.labelMedium,
+                        color = panelContent,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
