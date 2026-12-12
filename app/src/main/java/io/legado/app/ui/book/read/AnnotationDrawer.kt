@@ -138,6 +138,22 @@ private fun AnnotationPanel(
                 style = LegadoTheme.typography.bodyMedium,
             )
         } else {
+            val body = when {
+                loading -> stringResource(R.string.annotation_loading)
+                content.isBlank() -> stringResource(R.string.annotation_empty)
+                else -> content
+            }
+            Text(
+                text = body,
+                style = LegadoTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 8.dp),
+            )
+
+            // 章节滑块放在正文下方
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -178,21 +194,6 @@ private fun AnnotationPanel(
                     Icon(Icons.Default.ArrowForward, contentDescription = null)
                 }
             }
-
-            val body = when {
-                loading -> stringResource(R.string.annotation_loading)
-                content.isBlank() -> stringResource(R.string.annotation_empty)
-                else -> content
-            }
-            Text(
-                text = body,
-                style = LegadoTheme.typography.bodyMedium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-                    .padding(bottom = 16.dp),
-            )
         }
     }
 }
