@@ -115,7 +115,7 @@ private fun AnnotationFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val fabColor = Color(colorInt).copy(alpha = 0.75f)
+    val fabColor = Color(colorInt)
     val fabContent = if (fabColor.luminance() > 0.5f) Color.Black else Color.White
     val fabBorder = if (fabColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
     Box(
@@ -186,7 +186,7 @@ private fun AnnotationPanel(
         }
     }
 
-    val panelColor = Color(panelColorInt).copy(alpha = 0.96f)
+    val panelColor = Color(panelColorInt)
     val panelContent = if (panelColor.luminance() > 0.5f) Color.Black else Color.White
 
     Column(
