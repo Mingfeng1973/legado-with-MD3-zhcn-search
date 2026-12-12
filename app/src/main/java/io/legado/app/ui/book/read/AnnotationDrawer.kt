@@ -29,15 +29,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
-import io.legado.app.data.appDb
-import io.legado.app.help.book.BookHelp
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.theme.LegadoTheme
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -47,13 +43,18 @@ import kotlin.math.roundToInt
  * 打开时默认定位到正文当前章节（[ReadBook.durChapterIndex]）。
  */
 @Composable
-fun AnnotationDrawer() {
+fun AnnotationDrawer(
+    onLoadChapter: suspend (Int) -> Pair<String, String>,
+) {
     var showSheet by remember { mutableStateOf(false) }
 
     AnnotationFab(showSheet = showSheet) { showSheet = true }
 
     if (showSheet) {
-        AnnotationSheet(onDismissRequest = { showSheet = false })
+        AnnotationSheet(
+            onDismissRequest = { showSheet = false },
+            onLoadChapter = onLoadChapter,
+        )
     }
 }
 
@@ -74,8 +75,10 @@ private fun AnnotationFab(showSheet: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AnnotationSheet(onDismissRequest: () -> Unit) {
-    val book = ReadBook.book
+private fun AnnotationSheet(
+    onDismissRequest: () -> Unit,
+    onLoadChapter: suspend (Int) -> Pair<String, String>,
+) {
     val scope = rememberCoroutineScope()
     val chapterCount = ReadBook.chapterSize.coerceAtLeast(0)
     var chapterIndex by remember { mutableIntStateOf(ReadBook.durChapterIndex.coerceAtLeast(0)) }
@@ -85,7 +88,7 @@ private fun AnnotationSheet(onDismissRequest: () -> Unit) {
     val scrollState = rememberScrollState()
 
     fun load(index: Int) {
-        if (book == null || chapterCount <= 0) {
+        if (chapterCount <= 0) {
             content = ""
             chapterTitle = ""
             loading = false
@@ -93,14 +96,9 @@ private fun AnnotationSheet(onDismissRequest: () -> Unit) {
         }
         loading = true
         scope.launch {
-            val chapter = withContext(Dispatchers.IO) {
-                appDb.bookChapterDao.getChapter(book.bookUrl, index)
-            }
-            val text = withContext(Dispatchers.IO) {
-                chapter?.let { BookHelp.getContent(book, it) }
-            }
-            chapterTitle = chapter?.title.orEmpty()
-            content = text.orEmpty()
+            val (title, text) = onLoadChapter(index)
+            chapterTitle = title
+            content = text
             scrollState.animateScrollTo(0)
             loading = false
         }
@@ -114,7 +112,7 @@ private fun AnnotationSheet(onDismissRequest: () -> Unit) {
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.annotation_drawer_title),
     ) {
-        if (book == null || chapterCount <= 0) {
+        if (ReadBook.book == null || chapterCount <= 0) {
             Text(
                 text = stringResource(R.string.annotation_no_book),
                 modifier = Modifier.padding(16.dp),
