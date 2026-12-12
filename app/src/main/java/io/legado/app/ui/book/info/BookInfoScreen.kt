@@ -1454,7 +1454,7 @@ private fun BookInfoHeader(
                                 text = book.name,
                                 style = LegadoTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = if (isTitleExpanded) Int.MAX_VALUE else 2,
+                                maxLines = if (isTitleExpanded) Int.MAX_VALUE else 3,
                                 modifier = Modifier.combinedClickable(
                                     onClick = { onBookNameClick(false) },
                                     onLongClick = { showTitleMenu = true }
