@@ -853,6 +853,7 @@ fun ReadBookRouteScreen(
                 readFabColor = { viewModel.annotationColor(fab = true) },
                 readPanelColor = { viewModel.annotationColor(fab = false) },
                 onSaveColor = { fab, color -> viewModel.saveAnnotationColor(fab, color) },
+                mainChapterIndex = state.durChapterIndex,
             )
             ReadBookMenuBar(
                 state = state,
