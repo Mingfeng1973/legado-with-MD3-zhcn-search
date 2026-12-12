@@ -147,6 +147,7 @@ private fun AnnotationPanel(
     var chapterIndex by remember { mutableIntStateOf(ReadBook.durChapterIndex.coerceAtLeast(0)) }
     var content by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
+    var loadGeneration by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
 
     fun load(index: Int) {
@@ -155,12 +156,16 @@ private fun AnnotationPanel(
             loading = false
             return
         }
+        val generation = ++loadGeneration
         loading = true
         scope.launch {
             val (_, text) = onLoadChapter(index)
-            content = text
-            scrollState.animateScrollTo(0)
-            loading = false
+            // 只让最新一次请求生效，避免并发时旧章节覆盖新章节
+            if (generation == loadGeneration) {
+                content = text
+                scrollState.animateScrollTo(0)
+                loading = false
+            }
         }
     }
 
