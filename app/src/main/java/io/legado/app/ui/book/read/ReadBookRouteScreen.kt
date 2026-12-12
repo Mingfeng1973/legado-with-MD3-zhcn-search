@@ -847,6 +847,8 @@ fun ReadBookRouteScreen(
             preferences = readPreferences,
             isDarkTheme = isDarkTheme,
         ) {
+            // 注释面板绘制在菜单之前：层级低于阅读菜单，菜单唤出时盖在面板之上
+            AnnotationDrawer(onLoadChapter = { index -> viewModel.loadAnnotationChapter(index) })
             ReadBookMenuBar(
                 state = state,
                 preferences = readPreferences,
@@ -869,8 +871,6 @@ fun ReadBookRouteScreen(
                 onIntent = viewModel::onIntent,
                 seekState = viewModel.seekState,
             )
-            // 同一本书的注释对照抽屉：右下角“注”按钮 + 底部半屏独立滚动文本
-            AnnotationDrawer(onLoadChapter = { index -> viewModel.loadAnnotationChapter(index) })
             AnimatedVisibility(
                 visible = state.translationStatus == TranslationChapterStatus.Thinking,
                 enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.88f),
