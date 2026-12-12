@@ -4104,4 +4104,10 @@
     <string name="dimensional_bookshelf_counter" translatable="false">%1$02d / %2$02d</string>
     <string name="dimensional_bookshelf_previous_book">Previous book</string>
     <string name="dimensional_bookshelf_next_book">Next book</string>
+    <string name="annotation_fab_label">Note</string>
+    <string name="annotation_drawer_title">Annotation</string>
+    <string name="annotation_no_book">Open a book first</string>
+    <string name="annotation_chapter_progress">Chapter %1$d / %2$d</string>
+    <string name="annotation_loading">Loading…</string>
+    <string name="annotation_empty">No content in this chapter</string>
 </resources>
