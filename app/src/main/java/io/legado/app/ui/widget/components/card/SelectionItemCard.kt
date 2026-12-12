@@ -205,7 +205,7 @@ fun SelectionItemCardContent(
                     AppText(
                         text = title,
                         style = LegadoTheme.typography.titleSmall,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     when {
@@ -245,7 +245,7 @@ fun SelectionItemCardContent(
                     AppText(
                         text = title,
                         style = LegadoTheme.typography.titleSmall,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
