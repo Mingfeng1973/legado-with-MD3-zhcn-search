@@ -64,6 +64,7 @@ import io.legado.app.help.book.isMarkdown
 import io.legado.app.help.book.isMobi
 import io.legado.app.help.book.removeType
 import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.source.getSourceType
 import io.legado.app.model.ImageProvider
@@ -2202,6 +2203,33 @@ class ReadBookViewModel(
     /**
      * 注释对照抽屉读取任意章节的标题与正文（UI 不直连 DAO，统一经此处）。
      */
+    /** 注释面板读色：优先持久化色，未设置回退菜单色 */
+    fun annotationColor(fab: Boolean): Int {
+        val night = ReadStyleResolver.isNightTheme()
+        val cur = readSettingsRepository.currentSettings
+        val saved = if (fab) {
+            if (night) cur.annotationFabColorNight else cur.annotationFabColor
+        } else {
+            if (night) cur.annotationPanelColorNight else cur.annotationPanelColor
+        }
+        return saved.takeIf { it != 0 } ?: ReadBookConfig.durConfig.menuAccentColor(isNight = night).let {
+            if (fab) it else ReadBookConfig.durConfig.menuBgColor(isNight = night)
+        }
+    }
+
+    fun saveAnnotationColor(fab: Boolean, color: Int) {
+        val night = ReadStyleResolver.isNightTheme()
+        viewModelScope.launch {
+            if (fab) {
+                if (night) readSettingsRepository.setAnnotationFabColorNight(color)
+                else readSettingsRepository.setAnnotationFabColor(color)
+            } else {
+                if (night) readSettingsRepository.setAnnotationPanelColorNight(color)
+                else readSettingsRepository.setAnnotationPanelColor(color)
+            }
+        }
+    }
+
     suspend fun loadAnnotationChapter(index: Int): Pair<String, String> {
         val book = ReadBook.book ?: return "" to ""
         val chapter = bookRepository.getChapter(book.bookUrl, index) ?: return "" to ""
