@@ -848,7 +848,12 @@ fun ReadBookRouteScreen(
             isDarkTheme = isDarkTheme,
         ) {
             // 注释面板绘制在菜单之前：层级低于阅读菜单，菜单唤出时盖在面板之上
-            AnnotationDrawer(onLoadChapter = { index -> viewModel.loadAnnotationChapter(index) })
+            AnnotationDrawer(
+                onLoadChapter = { index -> viewModel.loadAnnotationChapter(index) },
+                readFabColor = { viewModel.annotationColor(fab = true) },
+                readPanelColor = { viewModel.annotationColor(fab = false) },
+                onSaveColor = { fab, color -> viewModel.saveAnnotationColor(fab, color) },
+            )
             ReadBookMenuBar(
                 state = state,
                 preferences = readPreferences,
