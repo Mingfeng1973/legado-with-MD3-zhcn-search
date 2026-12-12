@@ -1,23 +1,26 @@
 package io.legado.app.ui.book.read
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,62 +31,73 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.model.ReadBook
-import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * 同一本书的“注释对照”抽屉：右下角悬浮按钮打开，底部半屏以内显示任意章节的纯文本，
- * 章节内可独立滚动，正文（Canvas）完全不受影响。
+ * 同一本书的“注释对照”面板：屏幕右侧的小圆按钮切换，底部半屏以内显示任意章节纯文本。
  *
- * 打开时默认定位到正文当前章节（[ReadBook.durChapterIndex]）。
+ * 实现为非模态浮层：不拦截正文点击（阅读菜单可正常唤出且层级更高），
+ * 面板常驻直到再次点击小按钮才收起。
  */
 @Composable
 fun AnnotationDrawer(
     onLoadChapter: suspend (Int) -> Pair<String, String>,
 ) {
-    var showSheet by remember { mutableStateOf(false) }
-
-    AnnotationFab(showSheet = showSheet) { showSheet = true }
-
-    if (showSheet) {
-        AnnotationSheet(
-            onDismissRequest = { showSheet = false },
-            onLoadChapter = onLoadChapter,
+    var showPanel by remember { mutableStateOf(false) }
+    // 空 Box 不消费事件：面板/按钮之外的点击会穿透到正文
+    Box(Modifier.fillMaxSize()) {
+        if (showPanel) {
+            AnnotationPanel(
+                onLoadChapter = onLoadChapter,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+        AnnotationFab(
+            expanded = showPanel,
+            onClick = { showPanel = !showPanel },
+            modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
 }
 
+/** 右侧小圆按钮：打开时位于面板上方，半透明、尺寸为普通按钮的一半。 */
 @Composable
-private fun AnnotationFab(showSheet: Boolean, onClick: () -> Unit) {
-    if (showSheet) return
-    androidx.compose.material3.FloatingActionButton(
-        onClick = onClick,
-        containerColor = LegadoTheme.colorScheme.primaryContainer,
-        contentColor = LegadoTheme.colorScheme.onPrimaryContainer,
-        modifier = Modifier.padding(16.dp),
+private fun AnnotationFab(
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .padding(end = 12.dp, bottom = if (expanded) 320.dp else 12.dp)
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(LegadoTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        AppText(
+        Text(
             text = stringResource(R.string.annotation_fab_label),
-            style = LegadoTheme.typography.titleSmall,
+            style = LegadoTheme.typography.labelSmall,
+            color = LegadoTheme.colorScheme.onPrimaryContainer,
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AnnotationSheet(
-    onDismissRequest: () -> Unit,
+private fun AnnotationPanel(
     onLoadChapter: suspend (Int) -> Pair<String, String>,
+    modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val chapterCount = ReadBook.chapterSize.coerceAtLeast(0)
     var chapterIndex by remember { mutableIntStateOf(ReadBook.durChapterIndex.coerceAtLeast(0)) }
     var content by remember { mutableStateOf("") }
@@ -107,11 +121,12 @@ private fun AnnotationSheet(
 
     LaunchedEffect(Unit) { load(chapterIndex) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        containerColor = LegadoTheme.colorScheme.surfaceContainer,
-        contentColor = LegadoTheme.colorScheme.onSurface,
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(300.dp)
+            .background(LegadoTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 16.dp),
     ) {
         if (ReadBook.book == null || chapterCount <= 0) {
             Text(
@@ -123,68 +138,61 @@ private fun AnnotationSheet(
                 style = LegadoTheme.typography.bodyMedium,
             )
         } else {
-            Column(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconButton(onClick = {
+                    if (chapterIndex > 0) {
+                        chapterIndex -= 1
+                        load(chapterIndex)
+                    }
+                }) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = null)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Slider(
+                        value = chapterIndex.toFloat(),
+                        onValueChange = { chapterIndex = it.roundToInt().coerceIn(0, chapterCount - 1) },
+                        onValueChangeFinished = { load(chapterIndex) },
+                        valueRange = 0f..(chapterCount - 1).toFloat(),
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.annotation_chapter_progress,
+                            chapterIndex + 1,
+                            chapterCount,
+                        ),
+                        style = LegadoTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                IconButton(onClick = {
+                    if (chapterIndex < chapterCount - 1) {
+                        chapterIndex += 1
+                        load(chapterIndex)
+                    }
+                }) {
+                    Icon(Icons.Default.ArrowForward, contentDescription = null)
+                }
+            }
+
+            val body = when {
+                loading -> stringResource(R.string.annotation_loading)
+                content.isBlank() -> stringResource(R.string.annotation_empty)
+                else -> content
+            }
+            Text(
+                text = body,
+                style = LegadoTheme.typography.bodyMedium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp) // 固定半屏以内，不占满屏幕
-                    .padding(horizontal = 16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(onClick = {
-                        if (chapterIndex > 0) {
-                            chapterIndex -= 1
-                            load(chapterIndex)
-                        }
-                    }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = null)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Slider(
-                            value = chapterIndex.toFloat(),
-                            onValueChange = { chapterIndex = it.roundToInt().coerceIn(0, chapterCount - 1) },
-                            onValueChangeFinished = { load(chapterIndex) },
-                            valueRange = 0f..(chapterCount - 1).toFloat(),
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.annotation_chapter_progress,
-                                chapterIndex + 1,
-                                chapterCount,
-                            ),
-                            style = LegadoTheme.typography.labelMedium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    IconButton(onClick = {
-                        if (chapterIndex < chapterCount - 1) {
-                            chapterIndex += 1
-                            load(chapterIndex)
-                        }
-                    }) {
-                        Icon(Icons.Default.ArrowForward, contentDescription = null)
-                    }
-                }
-
-                val body = when {
-                    loading -> stringResource(R.string.annotation_loading)
-                    content.isBlank() -> stringResource(R.string.annotation_empty)
-                    else -> content
-                }
-                Text(
-                    text = body,
-                    style = LegadoTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(scrollState)
-                        .padding(bottom = 16.dp),
-                )
-            }
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 16.dp),
+            )
         }
     }
 }
