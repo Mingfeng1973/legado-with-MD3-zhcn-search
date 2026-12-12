@@ -48,8 +48,8 @@ jobs:
           chmod +x gradlew
           bash scripts/run-gradle-with-retry.sh ./gradlew assembleAppCoreNoR8 -PenableAbiSplits=false --no-daemon --no-configuration-cache
         env:
-          COMMIT_NUMBER: 1
-          APP_VERSION_NAME: 3.26.34-md3-zhcn
+          COMMIT_NUMBER: 100
+          APP_VERSION_NAME: 3.26.35
 
       - name: Verify APK
         run: |
