@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,6 +146,8 @@ private fun AnnotationPanel(
     val scope = rememberCoroutineScope()
     val chapterCount = ReadBook.chapterSize.coerceAtLeast(0)
     var chapterIndex by remember { mutableIntStateOf(ReadBook.durChapterIndex.coerceAtLeast(0)) }
+    // 滑块用独立的浮点状态，避免拖动时被 roundToInt 拽回原位导致拖不动
+    var sliderValue by remember { mutableFloatStateOf(ReadBook.durChapterIndex.coerceAtLeast(0).toFloat()) }
     var content by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var loadGeneration by remember { mutableIntStateOf(0) }
@@ -211,15 +214,23 @@ private fun AnnotationPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 IconButton(onClick = {
-                    if (chapterIndex > 0) { chapterIndex -= 1; load(chapterIndex) }
+                    if (chapterIndex > 0) {
+                        chapterIndex -= 1
+                        sliderValue = chapterIndex.toFloat()
+                        load(chapterIndex)
+                    }
                 }) {
                     Icon(Icons.Default.ArrowBack, contentDescription = null, tint = panelContent)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Slider(
-                        value = chapterIndex.toFloat(),
-                        onValueChange = { chapterIndex = it.roundToInt().coerceIn(0, chapterCount - 1) },
-                        onValueChangeFinished = { load(chapterIndex) },
+                        value = sliderValue.coerceIn(0f, (chapterCount - 1).toFloat()),
+                        onValueChange = { sliderValue = it },
+                        onValueChangeFinished = {
+                            chapterIndex = sliderValue.roundToInt().coerceIn(0, chapterCount - 1)
+                            sliderValue = chapterIndex.toFloat()
+                            load(chapterIndex)
+                        },
                         valueRange = 0f..(chapterCount - 1).toFloat(),
                     )
                     Text(
@@ -231,7 +242,11 @@ private fun AnnotationPanel(
                     )
                 }
                 IconButton(onClick = {
-                    if (chapterIndex < chapterCount - 1) { chapterIndex += 1; load(chapterIndex) }
+                    if (chapterIndex < chapterCount - 1) {
+                        chapterIndex += 1
+                        sliderValue = chapterIndex.toFloat()
+                        load(chapterIndex)
+                    }
                 }) {
                     Icon(Icons.Default.ArrowForward, contentDescription = null, tint = panelContent)
                 }
