@@ -57,6 +57,7 @@ fun AnnotationDrawer(
     readFabColor: () -> Int,
     readPanelColor: () -> Int,
     onSaveColor: (Boolean, Int) -> Unit,
+    mainChapterIndex: Int,
 ) {
     val isNight = ReadStyleResolver.isNightTheme()
     // 从持久化设置读色（未设置时回退菜单配色）；切换日/夜主题时重新读取
@@ -78,6 +79,7 @@ fun AnnotationDrawer(
                 onPickFab = { pickingFab = true; showPicker = true },
                 onPickPanel = { pickingFab = false; showPicker = true },
                 onLoadChapter = onLoadChapter,
+                mainChapterIndex = mainChapterIndex,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -141,6 +143,7 @@ private fun AnnotationPanel(
     onPickFab: () -> Unit,
     onPickPanel: () -> Unit,
     onLoadChapter: suspend (Int) -> Pair<String, String>,
+    mainChapterIndex: Int,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -173,6 +176,15 @@ private fun AnnotationPanel(
     }
 
     LaunchedEffect(Unit) { load(chapterIndex) }
+
+    // 主窗口翻章时，小窗自动跟随到同一章
+    LaunchedEffect(mainChapterIndex) {
+        if (mainChapterIndex != chapterIndex) {
+            chapterIndex = mainChapterIndex
+            sliderValue = mainChapterIndex.toFloat()
+            load(mainChapterIndex)
+        }
+    }
 
     val panelColor = Color(panelColorInt).copy(alpha = 0.96f)
     val panelContent = if (panelColor.luminance() > 0.5f) Color.Black else Color.White
