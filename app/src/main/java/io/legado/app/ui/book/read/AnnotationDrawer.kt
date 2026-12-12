@@ -109,7 +109,7 @@ private fun AnnotationFab(
     val fabBorder = if (fabColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
     Box(
         modifier = modifier
-            .padding(end = 12.dp, bottom = if (expanded) 320.dp else 72.dp)
+            .padding(end = 12.dp, bottom = if (expanded) 320.dp else 44.dp)
             .size(32.dp)
             .clip(CircleShape)
             .background(fabColor)
