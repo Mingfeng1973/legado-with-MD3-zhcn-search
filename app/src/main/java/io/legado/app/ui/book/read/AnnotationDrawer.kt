@@ -39,7 +39,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
-import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
@@ -54,14 +53,17 @@ import kotlin.math.roundToInt
 @Composable
 fun AnnotationDrawer(
     onLoadChapter: suspend (Int) -> Pair<String, String>,
+    readFabColor: () -> Int,
+    readPanelColor: () -> Int,
+    onSaveColor: (Boolean, Int) -> Unit,
 ) {
     val isNight = ReadStyleResolver.isNightTheme()
-    // 默认取阅读菜单配色，用户可在面板里改
-    var fabColorInt by remember {
-        mutableIntStateOf(ReadBookConfig.durConfig.menuAccentColor(isNight = isNight))
-    }
-    var panelColorInt by remember {
-        mutableIntStateOf(ReadBookConfig.durConfig.menuBgColor(isNight = isNight))
+    // 从持久化设置读色（未设置时回退菜单配色）；切换日/夜主题时重新读取
+    var fabColorInt by remember { mutableIntStateOf(readFabColor()) }
+    var panelColorInt by remember { mutableIntStateOf(readPanelColor()) }
+    LaunchedEffect(isNight) {
+        fabColorInt = readFabColor()
+        panelColorInt = readPanelColor()
     }
     var showPicker by remember { mutableStateOf(false) }
     var pickingFab by remember { mutableStateOf(true) }
@@ -91,7 +93,13 @@ fun AnnotationDrawer(
         initialColor = if (pickingFab) fabColorInt else panelColorInt,
         onDismissRequest = { showPicker = false },
         onColorSelected = { color ->
-            if (pickingFab) fabColorInt = color else panelColorInt = color
+            if (pickingFab) {
+                fabColorInt = color
+                onSaveColor(true, color)
+            } else {
+                panelColorInt = color
+                onSaveColor(false, color)
+            }
             showPicker = false
         },
     )
