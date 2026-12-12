@@ -31,9 +31,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -42,46 +42,68 @@ import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.widget.components.dialog.ColorPickerSheet
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
  * 同一本书的“注释对照”面板：屏幕右侧的小圆按钮切换，底部半屏以内显示任意章节纯文本。
- *
- * 实现为非模态浮层：不拦截正文点击（阅读菜单可正常唤出且层级更高），
- * 面板常驻直到再次点击小按钮才收起。
+ * 面板内有调色按钮，可即时改按钮色与面板色（本次阅读会话有效）。
  */
 @Composable
 fun AnnotationDrawer(
     onLoadChapter: suspend (Int) -> Pair<String, String>,
 ) {
+    val isNight = ReadStyleResolver.isNightTheme()
+    // 默认取阅读菜单配色，用户可在面板里改
+    var fabColorInt by remember {
+        mutableIntStateOf(ReadBookConfig.durConfig.menuAccentColor(isNight = isNight))
+    }
+    var panelColorInt by remember {
+        mutableIntStateOf(ReadBookConfig.durConfig.menuBgColor(isNight = isNight))
+    }
+    var showPicker by remember { mutableStateOf(false) }
+    var pickingFab by remember { mutableStateOf(true) }
+
     var showPanel by remember { mutableStateOf(false) }
-    // 空 Box 不消费事件：面板/按钮之外的点击会穿透到正文
     Box(Modifier.fillMaxSize()) {
         if (showPanel) {
             AnnotationPanel(
+                fabColorInt = fabColorInt,
+                panelColorInt = panelColorInt,
+                onPickFab = { pickingFab = true; showPicker = true },
+                onPickPanel = { pickingFab = false; showPicker = true },
                 onLoadChapter = onLoadChapter,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
         AnnotationFab(
             expanded = showPanel,
+            colorInt = fabColorInt,
             onClick = { showPanel = !showPanel },
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
+
+    ColorPickerSheet(
+        show = showPicker,
+        initialColor = if (pickingFab) fabColorInt else panelColorInt,
+        onDismissRequest = { showPicker = false },
+        onColorSelected = { color ->
+            if (pickingFab) fabColorInt = color else panelColorInt = color
+            showPicker = false
+        },
+    )
 }
 
-/** 右侧小圆按钮：打开时位于面板上方，半透明、尺寸为普通按钮的一半。 */
 @Composable
 private fun AnnotationFab(
     expanded: Boolean,
+    colorInt: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 复用阅读菜单的强调色，日/夜自动切换
-    val isNight = ReadStyleResolver.isNightTheme()
-    val fabColor = Color(ReadBookConfig.durConfig.menuAccentColor(isNight = isNight)).copy(alpha = 0.75f)
+    val fabColor = Color(colorInt).copy(alpha = 0.75f)
     val fabContent = if (fabColor.luminance() > 0.5f) Color.Black else Color.White
     Box(
         modifier = modifier
@@ -102,6 +124,10 @@ private fun AnnotationFab(
 
 @Composable
 private fun AnnotationPanel(
+    fabColorInt: Int,
+    panelColorInt: Int,
+    onPickFab: () -> Unit,
+    onPickPanel: () -> Unit,
     onLoadChapter: suspend (Int) -> Pair<String, String>,
     modifier: Modifier = Modifier,
 ) {
@@ -129,10 +155,9 @@ private fun AnnotationPanel(
 
     LaunchedEffect(Unit) { load(chapterIndex) }
 
-    // 复用阅读菜单背景色，日/夜自动切换；文字取对比色
-    val isNight = ReadStyleResolver.isNightTheme()
-    val panelColor = Color(ReadBookConfig.durConfig.menuBgColor(isNight = isNight)).copy(alpha = 0.96f)
+    val panelColor = Color(panelColorInt).copy(alpha = 0.96f)
     val panelContent = if (panelColor.luminance() > 0.5f) Color.Black else Color.White
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -143,10 +168,7 @@ private fun AnnotationPanel(
         if (ReadBook.book == null || chapterCount <= 0) {
             Text(
                 text = stringResource(R.string.annotation_no_book),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp)
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth().height(120.dp).padding(16.dp),
                 style = LegadoTheme.typography.bodyMedium,
                 color = panelContent,
             )
@@ -166,20 +188,16 @@ private fun AnnotationPanel(
                     .verticalScroll(scrollState)
                     .padding(bottom = 8.dp),
             )
-
-            // 章节滑块放在正文下方
+            // 章节滑块 + 调色按钮
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 IconButton(onClick = {
-                    if (chapterIndex > 0) {
-                        chapterIndex -= 1
-                        load(chapterIndex)
-                    }
+                    if (chapterIndex > 0) { chapterIndex -= 1; load(chapterIndex) }
                 }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = null)
+                    Icon(Icons.Default.ArrowBack, contentDescription = null, tint = panelContent)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Slider(
@@ -189,11 +207,7 @@ private fun AnnotationPanel(
                         valueRange = 0f..(chapterCount - 1).toFloat(),
                     )
                     Text(
-                        text = stringResource(
-                            R.string.annotation_chapter_progress,
-                            chapterIndex + 1,
-                            chapterCount,
-                        ),
+                        text = stringResource(R.string.annotation_chapter_progress, chapterIndex + 1, chapterCount),
                         style = LegadoTheme.typography.labelMedium,
                         color = panelContent,
                         textAlign = TextAlign.Center,
@@ -201,13 +215,25 @@ private fun AnnotationPanel(
                     )
                 }
                 IconButton(onClick = {
-                    if (chapterIndex < chapterCount - 1) {
-                        chapterIndex += 1
-                        load(chapterIndex)
-                    }
+                    if (chapterIndex < chapterCount - 1) { chapterIndex += 1; load(chapterIndex) }
                 }) {
-                    Icon(Icons.Default.ArrowForward, contentDescription = null)
+                    Icon(Icons.Default.ArrowForward, contentDescription = null, tint = panelContent)
                 }
+                // 调色：左侧小圆=按钮色，右侧方块=面板色
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color(fabColorInt))
+                        .clickable(onClick = onPickFab),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color(panelColorInt))
+                        .clickable(onClick = onPickPanel),
+                )
             }
         }
     }
