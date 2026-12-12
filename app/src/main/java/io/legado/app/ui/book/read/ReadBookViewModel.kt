@@ -2213,9 +2213,14 @@ class ReadBookViewModel(
         } else {
             if (night) cur.annotationPanelColorNight else cur.annotationPanelColor
         }
-        return saved.takeIf { it != 0 } ?: ReadBookConfig.durConfig.menuAccentColor(isNight = night).let {
-            if (fab) it else ReadBookConfig.durConfig.menuBgColor(isNight = night)
-        }
+        return saved.takeIf { it != 0 }
+            ?: if (fab) {
+                // 默认按钮半透明（0xBF≈75%），用户自定义色不受此限
+                (ReadBookConfig.durConfig.menuAccentColor(isNight = night) and 0x00FFFFFF) or 0xBF000000.toInt()
+            } else {
+                // 默认面板近不透明（0xF5≈96%）
+                (ReadBookConfig.durConfig.menuBgColor(isNight = night) and 0x00FFFFFF) or 0xF5000000.toInt()
+            }
     }
 
     fun saveAnnotationColor(fab: Boolean, color: Int) {
