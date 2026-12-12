@@ -4098,4 +4098,10 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="annotation_fab_label">注</string>
+    <string name="annotation_drawer_title">注释对照</string>
+    <string name="annotation_no_book">请先打开一本书</string>
+    <string name="annotation_chapter_progress">第 %1$d / %2$d 章</string>
+    <string name="annotation_loading">加载中…</string>
+    <string name="annotation_empty">本章没有内容</string>
 </resources>
