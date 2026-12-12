@@ -2199,6 +2199,18 @@ class ReadBookViewModel(
         return bookRepository.getChapter(book.bookUrl, ReadBook.durChapterIndex)
     }
 
+    /**
+     * 注释对照抽屉读取任意章节的标题与正文（UI 不直连 DAO，统一经此处）。
+     */
+    suspend fun loadAnnotationChapter(index: Int): Pair<String, String> {
+        val book = ReadBook.book ?: return "" to ""
+        val chapter = bookRepository.getChapter(book.bookUrl, index) ?: return "" to ""
+        val content = withContext(IO) {
+            BookHelp.getContent(book, chapter).orEmpty()
+        }
+        return chapter.title to content
+    }
+
     // 开书 / 目录 / 换源 / 进度同步归 [ReadBookLoadDelegate]，这里只留外部入口的转发。
 
     suspend fun initReadBookConfig(request: ReadBookInitRequest) =
