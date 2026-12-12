@@ -1,6 +1,7 @@
 package io.legado.app.ui.book.read
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -105,12 +106,14 @@ private fun AnnotationFab(
 ) {
     val fabColor = Color(colorInt).copy(alpha = 0.75f)
     val fabContent = if (fabColor.luminance() > 0.5f) Color.Black else Color.White
+    val fabBorder = if (fabColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
     Box(
         modifier = modifier
-            .padding(end = 12.dp, bottom = if (expanded) 320.dp else 12.dp)
+            .padding(end = 12.dp, bottom = if (expanded) 320.dp else 72.dp)
             .size(32.dp)
             .clip(CircleShape)
             .background(fabColor)
+            .border(1.5.dp, fabBorder, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -219,12 +222,14 @@ private fun AnnotationPanel(
                 }) {
                     Icon(Icons.Default.ArrowForward, contentDescription = null, tint = panelContent)
                 }
-                // 调色：左侧小圆=按钮色，右侧方块=面板色
+                // 调色：左侧小圆=按钮色，右侧小圆=面板色；都加对比色外轮廓以便看清
+                val dotOutline = if (panelColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
                 Box(
                     modifier = Modifier
                         .size(24.dp)
                         .clip(CircleShape)
                         .background(Color(fabColorInt))
+                        .border(1.5.dp, dotOutline, CircleShape)
                         .clickable(onClick = onPickFab),
                 )
                 Box(
@@ -232,6 +237,7 @@ private fun AnnotationPanel(
                         .size(24.dp)
                         .clip(CircleShape)
                         .background(Color(panelColorInt))
+                        .border(1.5.dp, dotOutline, CircleShape)
                         .clickable(onClick = onPickPanel),
                 )
             }
