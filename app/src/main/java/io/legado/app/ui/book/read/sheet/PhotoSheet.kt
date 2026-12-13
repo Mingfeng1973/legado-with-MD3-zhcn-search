@@ -60,6 +60,8 @@ fun PhotoSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.photo),
+        // 禁用抽屉的上下拖拽手势，避免与 PhotoView 的双指缩放/单指平移抢触摸事件
+        sheetGesturesEnabled = false,
     ) {
         AndroidView(
             factory = { ctx ->
