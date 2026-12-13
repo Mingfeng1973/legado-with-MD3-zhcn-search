@@ -188,13 +188,15 @@ private fun AnnotationPanel(
 
     val panelColor = Color(panelColorInt)
     val panelContent = if (panelColor.luminance() > 0.5f) Color.Black else Color.White
+    // 正文左右距屏幕边各 9dp
+    val sidePadding = 9.dp
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .height(300.dp)
             .background(panelColor)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = sidePadding),
     ) {
         if (ReadBook.book == null || chapterCount <= 0) {
             Text(
@@ -213,6 +215,7 @@ private fun AnnotationPanel(
                 text = body,
                 style = LegadoTheme.typography.bodyMedium,
                 color = panelContent,
+                textAlign = TextAlign.Justify,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
