@@ -67,7 +67,7 @@ class JustifiedTextView @JvmOverloads constructor(
             val end = l.getLineEnd(i)
             if (start >= end) continue
             val lineText = l.text.subSequence(start, end).toString()
-            val baseline = l.getLineBaseline(i) + paddingTop
+            val baseline = (l.getLineBaseline(i) + paddingTop).toFloat()
             val natural = paint.measureText(lineText)
             val isLast = i == lineCount - 1
             // 非末行：把剩余宽度摊到字符间距，实现两端对齐
