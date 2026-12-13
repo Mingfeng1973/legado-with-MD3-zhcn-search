@@ -245,7 +245,13 @@ class EpubFile(var book: Book) {
     private fun getImage(href: String): InputStream? {
         if (href == "cover.jpeg") return epubBook?.coverImage?.inputStream
         val abHref = LocalBookSemanticHtml.decodeFragment(href)
-        return epubBook?.resources?.getByHref(abHref)?.inputStream
+        val resources = epubBook?.resources ?: return null
+        // 精确匹配优先；部分 EPUB 的 img src 目录大小写与 zip 内实际路径不一致
+        // （如 ../images/ vs OEBPS/Images/），Android 文件系统区分大小写会读成破图，
+        // 精确失败时再按大小写不敏感查找一次。
+        return (resources.getByHref(abHref)
+            ?: resources.all.firstOrNull { it.href.equals(abHref, ignoreCase = true) })
+            ?.inputStream
     }
 
     private fun upBookCover(fastCheck: Boolean = false) {
