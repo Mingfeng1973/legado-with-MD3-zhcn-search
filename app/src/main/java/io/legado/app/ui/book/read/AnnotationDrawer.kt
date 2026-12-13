@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -247,6 +248,13 @@ private fun AnnotationPanel(
                             load(chapterIndex)
                         },
                         valueRange = 0f..(chapterCount - 1).toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(fabColorInt),
+                            activeTrackColor = Color(fabColorInt),
+                            inactiveTrackColor = panelContent.copy(alpha = 0.25f),
+                            inactiveTickColor = panelContent.copy(alpha = 0.25f),
+                            activeTickColor = Color(fabColorInt),
+                        ),
                     )
                     Text(
                         text = stringResource(R.string.annotation_chapter_progress, chapterIndex + 1, chapterCount),
