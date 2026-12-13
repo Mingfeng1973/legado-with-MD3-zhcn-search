@@ -224,10 +224,16 @@ private fun AnnotationPanel(
                         .padding(bottom = 6.dp),
                 )
             }
+            // EPUB 正文常带排版用硬换行：单个换行连成整行让 Justify 生效，
+            // 连续两个及以上换行仍作为段落分隔。
+            val normalized = content
+                .replace(Regex("\\n{2,}"), "\u0000")
+                .replace("\n", "")
+                .replace("\u0000", "\n")
             val body = when {
                 loading -> stringResource(R.string.annotation_loading)
                 content.isBlank() -> stringResource(R.string.annotation_empty)
-                else -> content
+                else -> normalized
             }
             Text(
                 text = body,
