@@ -37,8 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -239,20 +237,16 @@ private fun AnnotationPanel(
                     normalized.trimStart().removePrefix(chapterTitle).trimStart()
                 } else normalized
             }
-            val bodyColor = panelContent.toArgb()
-            val density = LocalDensity.current
-            val bodySize = LegadoTheme.typography.bodyMedium.fontSize.value * density.fontScale * density.density
-            androidx.compose.ui.viewinterop.AndroidView(
+            Text(
+                text = body,
+                style = LegadoTheme.typography.bodyMedium,
+                color = panelContent,
+                textAlign = TextAlign.Justify,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .verticalScroll(scrollState)
                     .padding(bottom = 8.dp),
-                factory = { ctx ->
-                    io.legado.app.ui.widget.image.JustifiedTextView(ctx).apply {
-                        setTextContent(body, bodyColor, bodySize)
-                    }
-                },
-                update = { view -> view.setTextContent(body, bodyColor, bodySize) },
             )
             // 章节滑块 + 调色按钮
             Row(
