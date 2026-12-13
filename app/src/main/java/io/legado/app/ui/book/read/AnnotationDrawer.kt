@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.toPx
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -241,7 +240,8 @@ private fun AnnotationPanel(
                 } else normalized
             }
             val bodyColor = panelContent.toArgb()
-            val bodySize = with(LocalDensity.current) { LegadoTheme.typography.bodyMedium.fontSize.toPx() }
+            val density = LocalDensity.current
+            val bodySize = LegadoTheme.typography.bodyMedium.fontSize.value * density.fontScale * density.density
             androidx.compose.ui.viewinterop.AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
