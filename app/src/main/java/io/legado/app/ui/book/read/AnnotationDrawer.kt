@@ -45,6 +45,7 @@ import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.dialog.ColorPickerSheet
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -178,8 +179,10 @@ private fun AnnotationPanel(
 
     LaunchedEffect(Unit) { load(chapterIndex) }
 
-    // 主窗口翻章时，小窗自动跟随到同一章
+    // 主窗口翻章时，小窗延迟跟随：等用户真停在新章再切，避免滑过头又滑回导致来回跳
     LaunchedEffect(mainChapterIndex) {
+        delay(500)
+        // LaunchedEffect 在新值到来时会取消旧协程，能走到这里说明用户已停在这一章 500ms
         if (mainChapterIndex != chapterIndex) {
             chapterIndex = mainChapterIndex
             sliderValue = mainChapterIndex.toFloat()
