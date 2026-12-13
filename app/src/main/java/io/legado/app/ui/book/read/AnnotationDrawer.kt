@@ -154,6 +154,7 @@ private fun AnnotationPanel(
     // 滑块用独立的浮点状态，避免拖动时被 roundToInt 拽回原位导致拖不动
     var sliderValue by remember { mutableFloatStateOf(ReadBook.durChapterIndex.coerceAtLeast(0).toFloat()) }
     var content by remember { mutableStateOf("") }
+    var chapterTitle by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var loadGeneration by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
@@ -167,9 +168,10 @@ private fun AnnotationPanel(
         val generation = ++loadGeneration
         loading = true
         scope.launch {
-            val (_, text) = onLoadChapter(index)
+            val (title, text) = onLoadChapter(index)
             // 只让最新一次请求生效，避免并发时旧章节覆盖新章节
             if (generation == loadGeneration) {
+                chapterTitle = title
                 content = text
                 scrollState.animateScrollTo(0)
                 loading = false
@@ -210,6 +212,18 @@ private fun AnnotationPanel(
                 color = panelContent,
             )
         } else {
+            // 章节标题居中显示
+            if (chapterTitle.isNotBlank()) {
+                Text(
+                    text = chapterTitle,
+                    style = LegadoTheme.typography.titleSmall,
+                    color = panelContent,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                )
+            }
             val body = when {
                 loading -> stringResource(R.string.annotation_loading)
                 content.isBlank() -> stringResource(R.string.annotation_empty)
