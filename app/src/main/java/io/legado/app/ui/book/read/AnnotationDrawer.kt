@@ -37,6 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.toPx
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -224,27 +227,32 @@ private fun AnnotationPanel(
                         .padding(bottom = 6.dp),
                 )
             }
-            // EPUB 正文常带排版用硬换行：单个换行连成整行让 Justify 生效，
-            // 连续两个及以上换行仍作为段落分隔。
+            // EPUB 正文常带排版用硬换行：单个换行连成整行，连续两个及以上作为段落分隔
             val normalized = content
                 .replace(Regex("\\n{2,}"), "\u0000")
                 .replace("\n", "")
                 .replace("\u0000", "\n")
+            // 正文开头常重复章节标题，已单独居中显示，这里去掉避免重复
             val body = when {
                 loading -> stringResource(R.string.annotation_loading)
                 content.isBlank() -> stringResource(R.string.annotation_empty)
-                else -> normalized
+                else -> if (chapterTitle.isNotBlank() && normalized.trimStart().startsWith(chapterTitle)) {
+                    normalized.trimStart().removePrefix(chapterTitle).trimStart()
+                } else normalized
             }
-            Text(
-                text = body,
-                style = LegadoTheme.typography.bodyMedium,
-                color = panelContent,
-                textAlign = TextAlign.Justify,
+            val bodyColor = panelContent.toArgb()
+            val bodySize = with(LocalDensity.current) { LegadoTheme.typography.bodyMedium.fontSize.toPx() }
+            androidx.compose.ui.viewinterop.AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(scrollState)
                     .padding(bottom = 8.dp),
+                factory = { ctx ->
+                    io.legado.app.ui.widget.image.JustifiedTextView(ctx).apply {
+                        setTextContent(body, bodyColor, bodySize)
+                    }
+                },
+                update = { view -> view.setTextContent(body, bodyColor, bodySize) },
             )
             // 章节滑块 + 调色按钮
             Row(
