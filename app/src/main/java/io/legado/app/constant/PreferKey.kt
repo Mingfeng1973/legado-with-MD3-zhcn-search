@@ -416,6 +416,8 @@ object PreferKey {
     const val annotationFabColorNight = "annotationFabColorNight"
     const val annotationPanelColor = "annotationPanelColor"
     const val annotationPanelColorNight = "annotationPanelColorNight"
+    const val annotationFontSize = "annotationFontSize"
+    const val annotationFontWeight = "annotationFontWeight"
     const val readMenuTextColor = "readMenuTextColor"
     const val readMenuTextColorNight = "readMenuTextColorNight"
     const val readMenuColorMode = "readMenuColorMode"
