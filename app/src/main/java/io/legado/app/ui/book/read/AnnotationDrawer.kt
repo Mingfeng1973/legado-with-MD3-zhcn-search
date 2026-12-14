@@ -309,6 +309,8 @@ private fun AnnotationPanel(
             // 保留原有换行作为段落分隔（注释条目各自成段）；合并多余空行，
             // 并去掉中文标点后的多余空格，避免两端对齐把空格拉大。
             val normalized = content
+                // legado 把 EPUB 的 <p> 标签转成全角空格“　　”，这里还原成段落换行
+                .replace("　　", "\n")
                 .replace(Regex("\\n{3,}"), "\n\n")
                 .replace(Regex("([。！？；：，、）》」』])\\s+"), "$1")
                 .replace(Regex("\\s+([《（「『])"), "$1")
