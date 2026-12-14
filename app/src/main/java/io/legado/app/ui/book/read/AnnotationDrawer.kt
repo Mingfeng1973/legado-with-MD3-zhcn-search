@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
@@ -306,14 +307,8 @@ private fun AnnotationPanel(
                         .padding(bottom = 6.dp),
                 )
             }
-            // 保留原有换行作为段落分隔（注释条目各自成段）；合并多余空行，
-            // 并去掉中文标点后的多余空格，避免两端对齐把空格拉大。
+            // 直接用 legado 提取的原文（自带段落缩进与分隔），不再改写换行
             val normalized = content
-                // legado 把 EPUB 的 <p> 标签转成全角空格“　　”，这里还原成段落换行
-                .replace("　　", "\n")
-                .replace(Regex("\\n{3,}"), "\n\n")
-                .replace(Regex("([。！？；：，、）》」』])\\s+"), "$1")
-                .replace(Regex("\\s+([《（「『])"), "$1")
             // 正文开头常重复章节标题，已单独居中显示，这里去掉避免重复
             val body = when {
                 loading -> stringResource(R.string.annotation_loading)
@@ -322,39 +317,35 @@ private fun AnnotationPanel(
                     normalized.trimStart().removePrefix(chapterTitle).trimStart()
                 } else normalized
             }
-            val bodyColor = if (panelColor.luminance() > 0.5f) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val bodySize = fontSize.toFloat() * density.fontScale * density.density
-            // 字体跟随主窗：用主窗的字体文件与字体族；字重按设置覆盖，0 跟随主窗
-            val bodyTypeface = androidx.compose.runtime.remember(fontSize, fontWeight) {
+            // 用普通 Compose Text，直接沿用 legado 原文的段落缩进与分隔，显示稳定
+            val bodyFontFamily = androidx.compose.runtime.remember {
                 val cfg = io.legado.app.help.config.ReadBookConfig
-                val family = when (cfg.systemTypefaces) {
-                    1 -> "serif"; 2 -> "monospace"; else -> "sans-serif"
-                }
-                val weight = when (fontWeight) {
-                    1 -> 400; 2 -> 700; 3 -> 300
-                    else -> cfg.textBold
-                }
-                io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory.loadTypeface(
-                    cfg.textFont, weight, false, family
+                val tf = io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory.loadTypeface(
+                    cfg.textFont, cfg.textBold, false,
+                    when (cfg.systemTypefaces) { 1 -> "serif"; 2 -> "monospace"; else -> "sans-serif" }
                 )
+                androidx.compose.ui.text.font.FontFamily(tf)
             }
-            Box(
+            val bodyWeight = when (fontWeight) {
+                1 -> androidx.compose.ui.text.font.FontWeight.Normal
+                2 -> androidx.compose.ui.text.font.FontWeight.Bold
+                3 -> androidx.compose.ui.text.font.FontWeight.Light
+                else -> null
+            }
+            Text(
+                text = body,
+                style = LegadoTheme.typography.bodyMedium.copy(
+                    fontSize = fontSize.sp,
+                    fontFamily = bodyFontFamily,
+                    fontWeight = bodyWeight,
+                ),
+                color = panelContent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(scrollState)
                     .padding(bottom = 8.dp),
-            ) {
-                androidx.compose.ui.viewinterop.AndroidView(
-                    factory = { ctx ->
-                        io.legado.app.ui.widget.image.JustifiedTextView(ctx).apply {
-                            setContent(body, bodyColor, bodySize, bodyTypeface)
-                        }
-                    },
-                    update = { view -> view.setContent(body, bodyColor, bodySize, bodyTypeface) },
-                )
-            }
+            )
             // 章节滑块 + 调色按钮
             Row(
                 modifier = Modifier.fillMaxWidth(),
