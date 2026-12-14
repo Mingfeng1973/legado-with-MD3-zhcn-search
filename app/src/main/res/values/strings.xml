@@ -4110,4 +4110,15 @@
     <string name="annotation_chapter_progress">Chapter %1$d / %2$d</string>
     <string name="annotation_loading">Loading…</string>
     <string name="annotation_empty">No content in this chapter</string>
+    <string name="annotation_settings_title">Annotation settings</string>
+    <string name="annotation_fab_color">Button color</string>
+    <string name="annotation_panel_color">Panel color</string>
+    <string name="annotation_font_size">Font size: %1$d</string>
+    <string name="annotation_font_weight">Font weight</string>
+    <string name="annotation_weight_follow">Follow reader</string>
+    <string name="annotation_weight_normal">Normal</string>
+    <string name="annotation_weight_bold">Bold</string>
+    <string name="annotation_weight_light">Light</string>
+    <string name="annotation_font_follow">Font: follows reader (%1$s)</string>
+    <string name="annotation_font_follow_system">System font</string>
 </resources>
