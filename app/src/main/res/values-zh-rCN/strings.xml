@@ -4104,4 +4104,15 @@
     <string name="annotation_chapter_progress">第 %1$d / %2$d 章</string>
     <string name="annotation_loading">加载中…</string>
     <string name="annotation_empty">本章没有内容</string>
+    <string name="annotation_settings_title">注释窗设置</string>
+    <string name="annotation_fab_color">按钮颜色</string>
+    <string name="annotation_panel_color">面板颜色</string>
+    <string name="annotation_font_size">字号：%1$d</string>
+    <string name="annotation_font_weight">字重</string>
+    <string name="annotation_weight_follow">跟随主窗</string>
+    <string name="annotation_weight_normal">正常</string>
+    <string name="annotation_weight_bold">粗体</string>
+    <string name="annotation_weight_light">细体</string>
+    <string name="annotation_font_follow">字体：跟随主窗（%1$s）</string>
+    <string name="annotation_font_follow_system">系统字体</string>
 </resources>
