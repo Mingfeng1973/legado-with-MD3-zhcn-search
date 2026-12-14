@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -45,6 +47,7 @@ import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.dialog.ColorPickerSheet
+import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -59,18 +62,27 @@ fun AnnotationDrawer(
     readFabColor: () -> Int,
     readPanelColor: () -> Int,
     onSaveColor: (Boolean, Int) -> Unit,
+    readFontSize: () -> Int,
+    readFontWeight: () -> Int,
+    onSaveFontSize: (Int) -> Unit,
+    onSaveFontWeight: (Int) -> Unit,
     mainChapterIndex: Int,
 ) {
     val isNight = ReadStyleResolver.isNightTheme()
     // 从持久化设置读色（未设置时回退菜单配色）；切换日/夜主题时重新读取
     var fabColorInt by remember { mutableIntStateOf(readFabColor()) }
     var panelColorInt by remember { mutableIntStateOf(readPanelColor()) }
+    var fontSize by remember { mutableIntStateOf(readFontSize()) }
+    var fontWeight by remember { mutableIntStateOf(readFontWeight()) }
     LaunchedEffect(isNight) {
         fabColorInt = readFabColor()
         panelColorInt = readPanelColor()
+        fontSize = readFontSize()
+        fontWeight = readFontWeight()
     }
     var showPicker by remember { mutableStateOf(false) }
     var pickingFab by remember { mutableStateOf(true) }
+    var showSettings by remember { mutableStateOf(false) }
 
     var showPanel by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
@@ -78,8 +90,9 @@ fun AnnotationDrawer(
             AnnotationPanel(
                 fabColorInt = fabColorInt,
                 panelColorInt = panelColorInt,
-                onPickFab = { pickingFab = true; showPicker = true },
-                onPickPanel = { pickingFab = false; showPicker = true },
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                onOpenSettings = { showSettings = true },
                 onLoadChapter = onLoadChapter,
                 mainChapterIndex = mainChapterIndex,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -108,6 +121,66 @@ fun AnnotationDrawer(
             showPicker = false
         },
     )
+
+    if (showSettings) {
+        AppModalBottomSheet(
+            show = true,
+            onDismissRequest = { showSettings = false },
+            title = stringResource(R.string.annotation_settings_title),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                // 颜色：两个色块
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.annotation_fab_color), modifier = Modifier.weight(1f), color = LegadoTheme.colorScheme.onSurface)
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color(fabColorInt)).border(1.dp, LegadoTheme.colorScheme.outline, CircleShape).clickable {
+                        pickingFab = true; showPicker = true
+                    })
+                    Spacer(Modifier.padding(8.dp))
+                    Text(stringResource(R.string.annotation_panel_color), modifier = Modifier.weight(1f), color = LegadoTheme.colorScheme.onSurface)
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color(panelColorInt)).border(1.dp, LegadoTheme.colorScheme.outline, CircleShape).clickable {
+                        pickingFab = false; showPicker = true
+                    })
+                }
+                Spacer(Modifier.padding(8.dp))
+                // 字号
+                Text(stringResource(R.string.annotation_font_size, fontSize), color = LegadoTheme.colorScheme.onSurface)
+                Slider(
+                    value = fontSize.toFloat(),
+                    onValueChange = { fontSize = it.roundToInt().coerceIn(9, 24) },
+                    onValueChangeFinished = { onSaveFontSize(fontSize) },
+                    valueRange = 9f..24f,
+                )
+                Spacer(Modifier.padding(8.dp))
+                // 字重：0跟随主窗 1正常 2粗 3细
+                Text(stringResource(R.string.annotation_font_weight), color = LegadoTheme.colorScheme.onSurface)
+                val weights = listOf(
+                    0 to R.string.annotation_weight_follow,
+                    1 to R.string.annotation_weight_normal,
+                    2 to R.string.annotation_weight_bold,
+                    3 to R.string.annotation_weight_light,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    weights.forEach { (value, labelRes) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = fontWeight == value,
+                            onClick = { fontWeight = value; onSaveFontWeight(value) },
+                            label = { Text(stringResource(labelRes)) },
+                        )
+                    }
+                }
+                Spacer(Modifier.padding(8.dp))
+                // 字体：跟随主窗，显示主窗当前字体名（只读）
+                val fontName = io.legado.app.help.config.ReadBookConfig.textFont
+                    .takeIf { it.isNotBlank() }
+                    ?.let { java.io.File(it).name }
+                    ?: stringResource(R.string.annotation_font_follow_system)
+                Text(
+                    stringResource(R.string.annotation_font_follow, fontName),
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -142,8 +215,9 @@ private fun AnnotationFab(
 private fun AnnotationPanel(
     fabColorInt: Int,
     panelColorInt: Int,
-    onPickFab: () -> Unit,
-    onPickPanel: () -> Unit,
+    fontSize: Int,
+    fontWeight: Int,
+    onOpenSettings: () -> Unit,
     onLoadChapter: suspend (Int) -> Pair<String, String>,
     mainChapterIndex: Int,
     modifier: Modifier = Modifier,
@@ -237,12 +311,23 @@ private fun AnnotationPanel(
                     normalized.trimStart().removePrefix(chapterTitle).trimStart()
                 } else normalized
             }
-            // 固定字号（不随主窗字号设置变化），用主窗同款断行+逐字对齐算法，外层可滚动
-            val bodyColor = android.graphics.Color.WHITE.let {
-                if (panelColor.luminance() > 0.5f) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            val bodyColor = if (panelColor.luminance() > 0.5f) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val bodySize = fontSize.toFloat() * density.fontScale * density.density
+            // 字体跟随主窗：用主窗的字体文件与字体族；字重按设置覆盖，0 跟随主窗
+            val bodyTypeface = androidx.compose.runtime.remember(fontSize, fontWeight, isNight) {
+                val cfg = io.legado.app.help.config.ReadBookConfig
+                val family = when (cfg.systemTypefaces) {
+                    1 -> "serif"; 2 -> "monospace"; else -> "sans-serif"
+                }
+                val weight = when (fontWeight) {
+                    1 -> 400; 2 -> 700; 3 -> 300
+                    else -> cfg.textBold
+                }
+                io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory.loadTypeface(
+                    cfg.textFont, weight, false, family
+                )
             }
-            val bodySize = 13f * androidx.compose.ui.platform.LocalDensity.current.fontScale *
-                    androidx.compose.ui.platform.LocalDensity.current.density
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -253,10 +338,10 @@ private fun AnnotationPanel(
                 androidx.compose.ui.viewinterop.AndroidView(
                     factory = { ctx ->
                         io.legado.app.ui.widget.image.JustifiedTextView(ctx).apply {
-                            setContent(body, bodyColor, bodySize)
+                            setContent(body, bodyColor, bodySize, bodyTypeface)
                         }
                     },
-                    update = { view -> view.setContent(body, bodyColor, bodySize) },
+                    update = { view -> view.setContent(body, bodyColor, bodySize, bodyTypeface) },
                 )
             }
             // 章节滑块 + 调色按钮
@@ -309,24 +394,10 @@ private fun AnnotationPanel(
                 }) {
                     Icon(Icons.Default.ArrowForward, contentDescription = null, tint = panelContent)
                 }
-                // 调色：左侧小圆=按钮色，右侧小圆=面板色；都加对比色外轮廓以便看清
-                val dotOutline = if (panelColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(fabColorInt))
-                        .border(1.5.dp, dotOutline, CircleShape)
-                        .clickable(onClick = onPickFab),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(panelColorInt))
-                        .border(1.5.dp, dotOutline, CircleShape)
-                        .clickable(onClick = onPickPanel),
-                )
+                // 设置按钮：颜色、字号、字重、字体都在这里
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = null, tint = panelContent)
+                }
             }
         }
     }
