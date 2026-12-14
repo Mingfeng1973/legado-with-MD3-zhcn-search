@@ -306,12 +306,10 @@ private fun AnnotationPanel(
                         .padding(bottom = 6.dp),
                 )
             }
-            // EPUB 正文常带排版用硬换行：单个换行连成整行，连续两个及以上作为段落分隔
+            // 保留原有换行作为段落分隔（注释条目各自成段）；合并多余空行，
+            // 并去掉中文标点后的多余空格，避免两端对齐把空格拉大。
             val normalized = content
-                .replace(Regex("\\n{2,}"), "\u0000")
-                .replace("\n", "")
-                .replace("\u0000", "\n")
-                // EPUB 常在中文标点后带空格，两端对齐会把空格拉大，去掉这些空格
+                .replace(Regex("\\n{3,}"), "\n\n")
                 .replace(Regex("([。！？；：，、）》」』])\\s+"), "$1")
                 .replace(Regex("\\s+([《（「『])"), "$1")
             // 正文开头常重复章节标题，已单独居中显示，这里去掉避免重复
