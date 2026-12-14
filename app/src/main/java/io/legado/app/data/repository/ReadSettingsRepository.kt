@@ -237,6 +237,10 @@ class ReadSettingsRepository(
         settingsRepository.putInt(PreferKey.annotationPanelColor, value)
     suspend fun setAnnotationPanelColorNight(value: Int) =
         settingsRepository.putInt(PreferKey.annotationPanelColorNight, value)
+    suspend fun setAnnotationFontSize(value: Int) =
+        settingsRepository.putInt(PreferKey.annotationFontSize, value)
+    suspend fun setAnnotationFontWeight(value: Int) =
+        settingsRepository.putInt(PreferKey.annotationFontWeight, value)
 
     suspend fun setReadMenuContainerColorNight(value: Int) =
         settingsRepository.putInt(PreferKey.readMenuContainerColorNight, value)
@@ -472,6 +476,8 @@ class ReadSettingsRepository(
             annotationFabColorNight = compatDsValue(Keys.AnnotationFabColorNight, 0),
             annotationPanelColor = compatDsValue(Keys.AnnotationPanelColor, 0),
             annotationPanelColorNight = compatDsValue(Keys.AnnotationPanelColorNight, 0),
+            annotationFontSize = compatDsValue(Keys.AnnotationFontSize, 13),
+            annotationFontWeight = compatDsValue(Keys.AnnotationFontWeight, 0),
             readMenuTextColor = compatDsValue(Keys.ReadMenuTextColor, 0),
             readMenuTextColorNight = compatDsValue(Keys.ReadMenuTextColorNight, 0),
             readMenuColorMode = compatDsValue(Keys.ReadMenuColorMode, 1),
@@ -606,6 +612,8 @@ class ReadSettingsRepository(
         val AnnotationFabColorNight = intPreferencesKey(PreferKey.annotationFabColorNight)
         val AnnotationPanelColor = intPreferencesKey(PreferKey.annotationPanelColor)
         val AnnotationPanelColorNight = intPreferencesKey(PreferKey.annotationPanelColorNight)
+        val AnnotationFontSize = intPreferencesKey(PreferKey.annotationFontSize)
+        val AnnotationFontWeight = intPreferencesKey(PreferKey.annotationFontWeight)
         val ReadMenuTextColor = intPreferencesKey(PreferKey.readMenuTextColor)
         val ReadMenuTextColorNight = intPreferencesKey(PreferKey.readMenuTextColorNight)
         val ReadMenuColorMode = intPreferencesKey(PreferKey.readMenuColorMode)
@@ -750,6 +758,8 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.annotationFabColorNight to annotationFabColorNight,
     PreferKey.annotationPanelColor to annotationPanelColor,
     PreferKey.annotationPanelColorNight to annotationPanelColorNight,
+    PreferKey.annotationFontSize to annotationFontSize,
+    PreferKey.annotationFontWeight to annotationFontWeight,
     PreferKey.readMenuTextColor to readMenuTextColor,
     PreferKey.readMenuTextColorNight to readMenuTextColorNight,
     PreferKey.readMenuColorMode to readMenuColorMode,
