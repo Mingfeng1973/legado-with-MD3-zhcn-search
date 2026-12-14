@@ -237,17 +237,28 @@ private fun AnnotationPanel(
                     normalized.trimStart().removePrefix(chapterTitle).trimStart()
                 } else normalized
             }
-            Text(
-                text = body,
-                style = LegadoTheme.typography.bodyMedium,
-                color = panelContent,
-                textAlign = TextAlign.Justify,
+            // 固定字号（不随主窗字号设置变化），用主窗同款断行+逐字对齐算法，外层可滚动
+            val bodyColor = android.graphics.Color.WHITE.let {
+                if (panelColor.luminance() > 0.5f) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            }
+            val bodySize = 18f * androidx.compose.ui.platform.LocalDensity.current.fontScale *
+                    androidx.compose.ui.platform.LocalDensity.current.density
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(scrollState)
                     .padding(bottom = 8.dp),
-            )
+            ) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        io.legado.app.ui.widget.image.JustifiedTextView(ctx).apply {
+                            setContent(body, bodyColor, bodySize)
+                        }
+                    },
+                    update = { view -> view.setContent(body, bodyColor, bodySize) },
+                )
+            }
             // 章节滑块 + 调色按钮
             Row(
                 modifier = Modifier.fillMaxWidth(),
