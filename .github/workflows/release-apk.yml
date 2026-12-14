@@ -66,7 +66,7 @@ jobs:
       - name: Publish Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.26.35-md3-zhcn-v5          name: "Legado MD3 定制版 v5（布局修复）"
+          tag_name: v3.26.35-md3-zhcn-v5          name: "Legado MD3 定制版 v5"
           body: |
             Legado MD3 定制版，含简繁通搜、注释对照抽屉、EPUB图片大小写修复等改动。
 
