@@ -5,32 +5,37 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
 import android.text.TextPaint
 import android.util.AttributeSet
 import android.view.View
 import io.legado.app.feature.reader.core.layout.ChineseLineBreaker
+import kotlin.math.floor
 
 /**
- * 中文两端对齐文本视图（按阅读器主窗同款算法），支持多段落：
+ * 中文两端对齐文本视图——严格照阅读器主窗算法实现：
  * 1) 按 \n 分段，每段用 [ChineseLineBreaker] 断行（含中文标点避头尾）；
- * 2) 每行把剩余宽度均摊到字间距（与阅读器 justifyGap 一致），末行不拉伸；
- * 3) 逐字 drawText 绘制，x 按「字宽 + 字距」推进——不依赖 Paint.letterSpacing；
- * 4) 段间留一个空行。字号与 Typeface 由外部传入，滚动交给外层容器。
+ * 2) 每行把剩余宽度均摊到字间距 justifyGap（末行不拉伸）；
+ * 3) 用 drawTextRun 整行绘制，Paint.letterSpacing = gap/textSize（em 单位），
+ *    并用 minikinLetterSpacingPx 兼容低版本，从而与阅读器主窗完全一致。
+ * 段首缩进（　　）由原文自带，作为普通字素参与排版。滚动交给外层容器。
  */
 class JustifiedTextView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        color = Color.WHITE
+        isLinearText = false
+    }
     private var textColor = Color.WHITE
     private var fontSizePx = 48f
-    private var lineHeightPx = 62f
+    private var lineHeightPx = 64f
     private var curTypeface: Typeface? = null
 
-    // 扁平绘制指令：每个元素是一个字符及其 (x, baseline)
-    private data class Glyph(val text: String, val x: Float, val baseline: Float)
-    private var glyphs = listOf<Glyph>()
+    private data class Line(val text: String, val baseline: Float, val startLeft: Float, val gapPx: Float)
+    private var lines = listOf<Line>()
     private var totalLines = 0
     private var lastText: String? = null
 
@@ -48,19 +53,38 @@ class JustifiedTextView @JvmOverloads constructor(
 
     fun contentHeight(): Int = (totalLines * lineHeightPx).toInt() + paddingTop + paddingBottom
 
+    /** 与主窗一致：Android 10 及更早非 linearText 下 Minikin 把字距取整 */
+    private fun minikinLetterSpacingPx(gapPx: Float): Float =
+        if (Build.VERSION.SDK_INT >= 30 || paint.isLinearText) gapPx
+        else if (gapPx < 0f) -floor(-gapPx + 0.5f) else floor(gapPx + 0.5f)
+
+    private fun minikinLeadingHalfSpacingPx(gapPx: Float): Float {
+        val s = minikinLetterSpacingPx(gapPx)
+        return if (Build.VERSION.SDK_INT >= 30 || paint.isLinearText) s / 2f else floor(s / 2f)
+    }
+
     private fun rebuild(text: String) {
         val available = ((if (width > 0) width else resources.displayMetrics.widthPixels)
                 - paddingLeft - paddingRight).coerceAtLeast(1)
-        val out = mutableListOf<Glyph>()
+        val out = mutableListOf<Line>()
         var lineIndex = 0
-        // 按换行分段；空行保留为一个空段
-        val paragraphs = text.replace("\r", "").split("\n")
+        // legado 把 EPUB 的 <p> 转成“　　”：既作段落分隔、又作段首缩进。
+        // 按“　　”切段，每段首补回“　　”以实现中文段首缩进两格。
+        val raw = text.replace("\r", "").replace("\n", "")
+        val paragraphs = raw.split("　　").filter { it.isNotBlank() }
         paragraphs.forEachIndexed { pIndex, paragraph ->
-            val clean = paragraph.trim()
+            val clean = ("　　" + paragraph.trim()).trimEnd()
             if (clean.isNotEmpty()) {
-                val measured = measureClusters(clean)
-                val clusters = measured.first
-                val widths = measured.second
+                // 拆字素并测宽
+                val clusters = ArrayList<String>()
+                var ci = 0
+                while (ci < clean.length) {
+                    val cp = clean.codePointAt(ci)
+                    val n = Character.charCount(cp)
+                    clusters += clean.substring(ci, ci + n)
+                    ci += n
+                }
+                val widths = FloatArray(clusters.size) { paint.measureText(clusters[it]) }
                 val breaker = ChineseLineBreaker(
                     clusters = clusters,
                     widthsPx = widths,
@@ -77,38 +101,24 @@ class JustifiedTextView @JvmOverloads constructor(
                     val to = starts[li + 1]
                     val isLast = li == lineCount - 1
                     val natural = (from until to).sumOf { widths[it].toDouble() }.toFloat()
-                    val gap = if (!isLast && to - from > 1) {
-                        ((available - natural) / (to - from - 1)).coerceAtLeast(0f)
+                    // 可拉伸的缝隙数 = 字数 - 1（段首缩进的两个全角空格也算字，照主窗处理）
+                    val gaps = (to - from - 1).coerceAtLeast(0)
+                    val gapPx = if (!isLast && gaps > 0) {
+                        ((available - natural) / gaps).coerceAtLeast(0f)
                     } else 0f
+                    val lineText = clusters.subList(from, to).joinToString("")
                     val baseline = paddingTop + fontSizePx + lineIndex * lineHeightPx
-                    var x = paddingLeft.toFloat()
-                    for (j in from until to) {
-                        out += Glyph(clusters[j], x, baseline)
-                        x += widths[j] + gap
-                    }
+                    val startLeft = paddingLeft.toFloat() - minikinLeadingHalfSpacingPx(gapPx)
+                    out += Line(lineText, baseline, startLeft, gapPx)
                     lineIndex++
                 }
             }
-            // 段间空一行（最后一段后不加）
-            if (pIndex < paragraphs.lastIndex) lineIndex++
+            if (pIndex < paragraphs.lastIndex) lineIndex++ // 段间空一行
         }
-        glyphs = out
+        lines = out
         totalLines = lineIndex
         requestLayout()
         invalidate()
-    }
-
-    private fun measureClusters(text: String): Pair<List<String>, FloatArray> {
-        val list = ArrayList<String>()
-        var i = 0
-        while (i < text.length) {
-            val cp = text.codePointAt(i)
-            val charCount = Character.charCount(cp)
-            list += text.substring(i, i + charCount)
-            i += charCount
-        }
-        val arr = FloatArray(list.size) { paint.measureText(list[it]) }
-        return list to arr
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -125,6 +135,22 @@ class JustifiedTextView @JvmOverloads constructor(
         paint.color = textColor
         paint.textSize = fontSizePx
         paint.typeface = curTypeface
-        for (g in glyphs) canvas.drawText(g.text, g.x, g.baseline, paint)
+        paint.isLinearText = false
+        if (Build.VERSION.SDK_INT >= 35) {
+            // 与阅读器一致：drawTextRun 保留两端半字距，不继承新版裁剪标记
+            @Suppress("WrongConstant")
+            paint.flags = paint.flags and (Paint.TEXT_RUN_FLAG_LEFT_EDGE or Paint.TEXT_RUN_FLAG_RIGHT_EDGE).inv()
+        }
+        for (line in lines) {
+            // Paint.letterSpacing 单位是 em（相对字高），与主窗 configureMergedRun 一致
+            paint.letterSpacing = if (Build.VERSION.SDK_INT >= 28) {
+                minikinLetterSpacingPx(line.gapPx) / fontSizePx
+            } else 0f
+            canvas.drawTextRun(
+                line.text, 0, line.text.length, 0, line.text.length,
+                line.startLeft, line.baseline, false, paint,
+            )
+        }
+        if (Build.VERSION.SDK_INT >= 28) paint.letterSpacing = 0f
     }
 }
