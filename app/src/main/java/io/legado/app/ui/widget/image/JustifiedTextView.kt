@@ -47,7 +47,7 @@ class JustifiedTextView @JvmOverloads constructor(
         paint.color = color
         paint.textSize = sizePx
         paint.typeface = typeface
-        lineHeightPx = sizePx * 1.45f
+        lineHeightPx = sizePx * 1.3f
         rebuild(text)
     }
 
