@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.text.TextPaint
 import android.util.AttributeSet
 import android.view.View
@@ -30,6 +31,7 @@ class JustifiedTextView @JvmOverloads constructor(
     private var textColor = Color.WHITE
     private var fontSizePx = 48f
     private var lineHeightPx = 64f
+    private var curTypeface: Typeface? = null
 
     private var clusters = listOf<String>()
     private var widths = FloatArray(0)
@@ -37,12 +39,14 @@ class JustifiedTextView @JvmOverloads constructor(
     private var gaps = FloatArray(0)
     private var totalLines = 0
 
-    fun setContent(text: String, color: Int, sizePx: Float) {
+    fun setContent(text: String, color: Int, sizePx: Float, typeface: Typeface? = null) {
         lastText = text
         textColor = color
         fontSizePx = sizePx
+        curTypeface = typeface
         paint.color = color
         paint.textSize = sizePx
+        paint.typeface = typeface
         lineHeightPx = sizePx * 1.45f
         rebuild(text)
     }
@@ -125,6 +129,7 @@ class JustifiedTextView @JvmOverloads constructor(
         if (clusters.isEmpty() || lineStarts.size < 2) return
         paint.color = textColor
         paint.textSize = fontSizePx
+        paint.typeface = curTypeface
         for (i in 0 until totalLines) {
             val from = lineStarts[i]
             val to = lineStarts[i + 1]
