@@ -128,20 +128,22 @@ fun AnnotationDrawer(
             onDismissRequest = { showSettings = false },
             title = stringResource(R.string.annotation_settings_title),
         ) {
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                // 颜色：两个色块
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+                // 颜色：每项独占一行
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.annotation_fab_color), modifier = Modifier.weight(1f), color = LegadoTheme.colorScheme.onSurface)
                     Box(Modifier.size(32.dp).clip(CircleShape).background(Color(fabColorInt)).border(1.dp, LegadoTheme.colorScheme.outline, CircleShape).clickable {
                         pickingFab = true; showPicker = true
                     })
-                    Spacer(Modifier.padding(8.dp))
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.annotation_panel_color), modifier = Modifier.weight(1f), color = LegadoTheme.colorScheme.onSurface)
                     Box(Modifier.size(32.dp).clip(CircleShape).background(Color(panelColorInt)).border(1.dp, LegadoTheme.colorScheme.outline, CircleShape).clickable {
                         pickingFab = false; showPicker = true
                     })
                 }
-                Spacer(Modifier.padding(8.dp))
+                Spacer(Modifier.height(16.dp))
                 // 字号
                 Text(stringResource(R.string.annotation_font_size, fontSize), color = LegadoTheme.colorScheme.onSurface)
                 Slider(
@@ -150,8 +152,8 @@ fun AnnotationDrawer(
                     onValueChangeFinished = { onSaveFontSize(fontSize) },
                     valueRange = 9f..24f,
                 )
-                Spacer(Modifier.padding(8.dp))
-                // 字重：0跟随主窗 1正常 2粗 3细
+                Spacer(Modifier.height(16.dp))
+                // 字重：0跟随主窗 1正常 2粗 3细，四个平分宽度
                 Text(stringResource(R.string.annotation_font_weight), color = LegadoTheme.colorScheme.onSurface)
                 val weights = listOf(
                     0 to R.string.annotation_weight_follow,
@@ -159,23 +161,29 @@ fun AnnotationDrawer(
                     2 to R.string.annotation_weight_bold,
                     3 to R.string.annotation_weight_light,
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     weights.forEach { (value, labelRes) ->
                         androidx.compose.material3.FilterChip(
+                            modifier = Modifier.weight(1f),
                             selected = fontWeight == value,
                             onClick = { fontWeight = value; onSaveFontWeight(value) },
-                            label = { Text(stringResource(labelRes)) },
+                            label = { Text(stringResource(labelRes), style = LegadoTheme.typography.labelSmall) },
                         )
                     }
                 }
-                Spacer(Modifier.padding(8.dp))
-                // 字体：跟随主窗，显示主窗当前字体名（只读）
-                val fontName = io.legado.app.help.config.ReadBookConfig.textFont
-                    .takeIf { it.isNotBlank() }
+                Spacer(Modifier.height(16.dp))
+                // 字体：跟随主窗，字体名做 URL 解码并截断，避免一长串编码
+                val rawFont = io.legado.app.help.config.ReadBookConfig.textFont
+                val decodedFont = try {
+                    java.net.URLDecoder.decode(rawFont, "UTF-8")
+                } catch (e: Exception) { rawFont }
+                val fontName = decodedFont.takeIf { it.isNotBlank() }
                     ?.let { java.io.File(it).name }
+                    ?.let { if (it.length > 24) it.take(24) + "…" else it }
                     ?: stringResource(R.string.annotation_font_follow_system)
                 Text(
                     stringResource(R.string.annotation_font_follow, fontName),
+                    style = LegadoTheme.typography.bodySmall,
                     color = LegadoTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -303,6 +311,9 @@ private fun AnnotationPanel(
                 .replace(Regex("\\n{2,}"), "\u0000")
                 .replace("\n", "")
                 .replace("\u0000", "\n")
+                // EPUB 常在中文标点后带空格，两端对齐会把空格拉大，去掉这些空格
+                .replace(Regex("([。！？；：，、）》」』])\\s+"), "$1")
+                .replace(Regex("\\s+([《（「『])"), "$1")
             // 正文开头常重复章节标题，已单独居中显示，这里去掉避免重复
             val body = when {
                 loading -> stringResource(R.string.annotation_loading)
