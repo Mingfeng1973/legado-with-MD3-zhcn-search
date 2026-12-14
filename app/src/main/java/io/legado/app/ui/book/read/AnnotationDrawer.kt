@@ -241,7 +241,7 @@ private fun AnnotationPanel(
             val bodyColor = android.graphics.Color.WHITE.let {
                 if (panelColor.luminance() > 0.5f) android.graphics.Color.BLACK else android.graphics.Color.WHITE
             }
-            val bodySize = 18f * androidx.compose.ui.platform.LocalDensity.current.fontScale *
+            val bodySize = 13f * androidx.compose.ui.platform.LocalDensity.current.fontScale *
                     androidx.compose.ui.platform.LocalDensity.current.density
             Box(
                 modifier = Modifier
