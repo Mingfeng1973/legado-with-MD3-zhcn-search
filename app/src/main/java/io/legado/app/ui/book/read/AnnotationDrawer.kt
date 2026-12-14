@@ -314,30 +314,29 @@ private fun AnnotationPanel(
                 loading -> stringResource(R.string.annotation_loading)
                 content.isBlank() -> stringResource(R.string.annotation_empty)
                 else -> if (chapterTitle.isNotBlank() && normalized.trimStart().startsWith(chapterTitle)) {
-                    normalized.trimStart().removePrefix(chapterTitle).trimStart()
+                    // 只去掉重复的标题文字，保留其后的段首缩进（　　）
+                    normalized.trimStart().removePrefix(chapterTitle)
                 } else normalized
             }
             // 用普通 Compose Text，直接沿用 legado 原文的段落缩进与分隔，显示稳定
-            val bodyFontFamily = androidx.compose.runtime.remember {
+            // 字体跟随主窗；字重变化时重新加载 Typeface（Typeface 已含字重，不再叠 Compose fontWeight）
+            val bodyFontFamily = androidx.compose.runtime.remember(fontWeight) {
                 val cfg = io.legado.app.help.config.ReadBookConfig
+                val weight = when (fontWeight) {
+                    1 -> 400; 2 -> 700; 3 -> 300
+                    else -> cfg.textBold
+                }
                 val tf = io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory.loadTypeface(
-                    cfg.textFont, cfg.textBold, false,
+                    cfg.textFont, weight, false,
                     when (cfg.systemTypefaces) { 1 -> "serif"; 2 -> "monospace"; else -> "sans-serif" }
                 )
                 androidx.compose.ui.text.font.FontFamily(tf)
-            }
-            val bodyWeight = when (fontWeight) {
-                1 -> androidx.compose.ui.text.font.FontWeight.Normal
-                2 -> androidx.compose.ui.text.font.FontWeight.Bold
-                3 -> androidx.compose.ui.text.font.FontWeight.Light
-                else -> null
             }
             Text(
                 text = body,
                 style = LegadoTheme.typography.bodyMedium.copy(
                     fontSize = fontSize.sp,
                     fontFamily = bodyFontFamily,
-                    fontWeight = bodyWeight,
                 ),
                 color = panelContent,
                 modifier = Modifier
