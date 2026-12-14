@@ -315,7 +315,7 @@ private fun AnnotationPanel(
             val density = androidx.compose.ui.platform.LocalDensity.current
             val bodySize = fontSize.toFloat() * density.fontScale * density.density
             // 字体跟随主窗：用主窗的字体文件与字体族；字重按设置覆盖，0 跟随主窗
-            val bodyTypeface = androidx.compose.runtime.remember(fontSize, fontWeight, isNight) {
+            val bodyTypeface = androidx.compose.runtime.remember(fontSize, fontWeight) {
                 val cfg = io.legado.app.help.config.ReadBookConfig
                 val family = when (cfg.systemTypefaces) {
                     1 -> "serif"; 2 -> "monospace"; else -> "sans-serif"
