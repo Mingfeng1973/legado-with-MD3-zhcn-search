@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -318,33 +319,36 @@ private fun AnnotationPanel(
                     normalized.trimStart().removePrefix(chapterTitle)
                 } else normalized
             }
-            // 用普通 Compose Text，直接沿用 legado 原文的段落缩进与分隔，显示稳定
-            // 字体跟随主窗；字重变化时重新加载 Typeface（Typeface 已含字重，不再叠 Compose fontWeight）
-            val bodyFontFamily = androidx.compose.runtime.remember(fontWeight) {
+            // 字体跟随主窗；字重变化时重新加载 Typeface
+            val bodyTypeface = androidx.compose.runtime.remember(fontWeight) {
                 val cfg = io.legado.app.help.config.ReadBookConfig
                 val weight = when (fontWeight) {
                     1 -> 400; 2 -> 700; 3 -> 300
                     else -> cfg.textBold
                 }
-                val tf = io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory.loadTypeface(
+                io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory.loadTypeface(
                     cfg.textFont, weight, false,
                     when (cfg.systemTypefaces) { 1 -> "serif"; 2 -> "monospace"; else -> "sans-serif" }
                 )
-                androidx.compose.ui.text.font.FontFamily(tf)
             }
-            Text(
-                text = body,
-                style = LegadoTheme.typography.bodyMedium.copy(
-                    fontSize = fontSize.sp,
-                    fontFamily = bodyFontFamily,
-                ),
-                color = panelContent,
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val bodySize = fontSize.toFloat() * density.fontScale * density.density
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(scrollState)
                     .padding(bottom = 8.dp),
-            )
+            ) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        io.legado.app.ui.widget.image.JustifiedTextView(ctx).apply {
+                            setContent(body, panelContent.toArgb(), bodySize, bodyTypeface)
+                        }
+                    },
+                    update = { view -> view.setContent(body, panelContent.toArgb(), bodySize, bodyTypeface) },
+                )
+            }
             // 章节滑块 + 调色按钮
             Row(
                 modifier = Modifier.fillMaxWidth(),
