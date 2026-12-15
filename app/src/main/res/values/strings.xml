@@ -4121,4 +4121,5 @@
     <string name="annotation_weight_light">Light</string>
     <string name="annotation_font_follow">Font: follows reader (%1$s)</string>
     <string name="annotation_font_follow_system">System font</string>
+    <string name="annotation_search_hint">Search annotations…</string>
 </resources>
