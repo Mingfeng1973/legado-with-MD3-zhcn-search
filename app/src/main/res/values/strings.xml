@@ -4122,4 +4122,6 @@
     <string name="annotation_font_follow">Font: follows reader (%1$s)</string>
     <string name="annotation_font_follow_system">System font</string>
     <string name="annotation_search_hint">Search annotations…</string>
+    <string name="annotation_search_result_count">Results %1$d</string>
+    <string name="annotation_search_position">Position %1$d%%</string>
 </resources>
