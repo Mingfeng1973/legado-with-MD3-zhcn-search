@@ -313,13 +313,15 @@ private fun AnnotationPanel(
             .padding(horizontal = sidePadding),
     ) {
         // 顶部拖动把手：上下拖动调整面板高度
+        val dragDensity = androidx.compose.ui.platform.LocalDensity.current.density
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(20.dp)
+                .height(28.dp)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures { _, dragAmount ->
-                        onHeightChange(panelHeight - dragAmount)
+                        // dragAmount 是 px，panelHeight 是 dp，按密度换算后更顺滑
+                        onHeightChange(panelHeight - dragAmount / dragDensity)
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -370,17 +372,27 @@ private fun AnnotationPanel(
                     if (q.isNotBlank()) {
                         val idx = body.indexOf(q, ignoreCase = true)
                         if (idx >= 0) {
-                            // 按匹配位置占全文比例粗略滚动到目标处
                             val ratio = idx.toFloat() / body.length.coerceAtLeast(1)
                             scope.launch {
-                                scrollState.scrollTo((scrollState.maxValue * ratio).toInt())
+                                kotlinx.coroutines.delay(100)
+                                val max = scrollState.maxValue
+                                if (max > 0) scrollState.animateScrollTo((max * ratio).toInt())
+                                else {
+                                    // maxValue 还没算出来时重试几次
+                                    repeat(5) {
+                                        kotlinx.coroutines.delay(100)
+                                        val m = scrollState.maxValue
+                                        if (m > 0) { scrollState.animateScrollTo((m * ratio).toInt()); return@repeat }
+                                    }
+                                }
                             }
                         }
                     }
                 },
                 singleLine = true,
-                placeholder = { Text(stringResource(R.string.annotation_search_hint)) },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                placeholder = { Text(stringResource(R.string.annotation_search_hint), style = LegadoTheme.typography.labelSmall) },
+                textStyle = LegadoTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().height(48.dp).padding(bottom = 2.dp),
             )
             // 字体跟随主窗；字重变化时重新加载 Typeface
             val bodyTypeface = androidx.compose.runtime.remember(fontWeight) {
@@ -396,22 +408,11 @@ private fun AnnotationPanel(
             }
             val density = androidx.compose.ui.platform.LocalDensity.current
             val bodySize = fontSize.toFloat() * density.fontScale * density.density
-            var scaleAccum by remember { mutableFloatStateOf(1f) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(scrollState)
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, _, zoom, _ ->
-                            scaleAccum *= zoom
-                            if (scaleAccum > 1.12f || scaleAccum < 0.88f) {
-                                val delta = if (scaleAccum > 1f) 1 else -1
-                                onFontSizeChange(fontSize + delta)
-                                scaleAccum = 1f
-                            }
-                        }
-                    }
                     .padding(bottom = 8.dp),
             ) {
                 androidx.compose.ui.viewinterop.AndroidView(
