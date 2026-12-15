@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -87,6 +91,7 @@ fun AnnotationDrawer(
     var showSettings by remember { mutableStateOf(false) }
 
     var showPanel by remember { mutableStateOf(false) }
+    var panelHeight by remember { mutableFloatStateOf(300f) }
     Box(Modifier.fillMaxSize()) {
         if (showPanel) {
             AnnotationPanel(
@@ -94,7 +99,13 @@ fun AnnotationDrawer(
                 panelColorInt = panelColorInt,
                 fontSize = fontSize,
                 fontWeight = fontWeight,
+                panelHeight = panelHeight,
+                onHeightChange = { panelHeight = it.coerceIn(180f, 600f) },
                 onOpenSettings = { showSettings = true },
+                onFontSizeChange = { newSize ->
+                    fontSize = newSize.coerceIn(9, 24)
+                    onSaveFontSize(fontSize)
+                },
                 onLoadChapter = onLoadChapter,
                 mainChapterIndex = mainChapterIndex,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -104,6 +115,7 @@ fun AnnotationDrawer(
             expanded = showPanel,
             colorInt = fabColorInt,
             onClick = { showPanel = !showPanel },
+            expandedOffset = panelHeight,
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
@@ -198,14 +210,16 @@ private fun AnnotationFab(
     expanded: Boolean,
     colorInt: Int,
     onClick: () -> Unit,
+    expandedOffset: Float = 300f,
     modifier: Modifier = Modifier,
 ) {
     val fabColor = Color(colorInt)
     val fabContent = if (fabColor.luminance() > 0.5f) Color.Black else Color.White
     val fabBorder = if (fabColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
+    val bottomDp = if (expanded) (expandedOffset + 20).dp else 44.dp
     Box(
         modifier = modifier
-            .padding(end = 12.dp, bottom = if (expanded) 320.dp else 44.dp)
+            .padding(end = 12.dp, bottom = bottomDp)
             .size(32.dp)
             .clip(CircleShape)
             .background(fabColor)
@@ -227,7 +241,10 @@ private fun AnnotationPanel(
     panelColorInt: Int,
     fontSize: Int,
     fontWeight: Int,
+    panelHeight: Float,
+    onHeightChange: (Float) -> Unit,
     onOpenSettings: () -> Unit,
+    onFontSizeChange: (Int) -> Unit,
     onLoadChapter: suspend (Int) -> Pair<String, String>,
     mainChapterIndex: Int,
     modifier: Modifier = Modifier,
@@ -242,8 +259,14 @@ private fun AnnotationPanel(
     var loading by remember { mutableStateOf(true) }
     var loadGeneration by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
+    // 按章节记住滚动位置：切走时保存，切回时恢复
+    val scrollPositions = remember { mutableMapOf<Int, Int>() }
+    var searchQuery by remember { mutableStateOf("") }
 
     fun load(index: Int) {
+        // 切章前记住当前章的滚动位置
+        scrollPositions[chapterIndex] = scrollState.value
+        chapterIndex = index
         if (chapterCount <= 0) {
             content = ""
             loading = false
@@ -257,7 +280,8 @@ private fun AnnotationPanel(
             if (generation == loadGeneration) {
                 chapterTitle = title
                 content = text
-                scrollState.animateScrollTo(0)
+                // 恢复本章上次的滚动位置（没有则从头）
+                scrollState.scrollTo(scrollPositions[index] ?: 0)
                 loading = false
             }
         }
@@ -284,10 +308,28 @@ private fun AnnotationPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(300.dp)
+            .height(panelHeight.dp)
             .background(panelColor)
             .padding(horizontal = sidePadding),
     ) {
+        // 顶部拖动把手：上下拖动调整面板高度
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { _, dragAmount ->
+                        onHeightChange(panelHeight - dragAmount)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(width = 40.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(panelContent.copy(alpha = 0.4f))
+            )
+        }
         if (ReadBook.book == null || chapterCount <= 0) {
             Text(
                 text = stringResource(R.string.annotation_no_book),
@@ -310,7 +352,7 @@ private fun AnnotationPanel(
             }
             // 直接用 legado 提取的原文（自带段落缩进与分隔），不再改写换行
             // 去掉正文里残留的 <img src="..."> 标签文本（注释窗只显示文字，不显示图片）
-            val normalized = content.replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "")
+            val normalized = content.replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "[图片]")
             // 正文开头常重复章节标题，已单独居中显示，这里去掉避免重复
             val body = when {
                 loading -> stringResource(R.string.annotation_loading)
@@ -320,6 +362,26 @@ private fun AnnotationPanel(
                     normalized.trimStart().removePrefix(chapterTitle)
                 } else normalized
             }
+            // 窗内搜索：输入关键词定位到正文对应位置
+            TextField(
+                value = searchQuery,
+                onValueChange = { q ->
+                    searchQuery = q
+                    if (q.isNotBlank()) {
+                        val idx = body.indexOf(q, ignoreCase = true)
+                        if (idx >= 0) {
+                            // 按匹配位置占全文比例粗略滚动到目标处
+                            val ratio = idx.toFloat() / body.length.coerceAtLeast(1)
+                            scope.launch {
+                                scrollState.scrollTo((scrollState.maxValue * ratio).toInt())
+                            }
+                        }
+                    }
+                },
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.annotation_search_hint)) },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            )
             // 字体跟随主窗；字重变化时重新加载 Typeface
             val bodyTypeface = androidx.compose.runtime.remember(fontWeight) {
                 val cfg = io.legado.app.help.config.ReadBookConfig
@@ -334,11 +396,22 @@ private fun AnnotationPanel(
             }
             val density = androidx.compose.ui.platform.LocalDensity.current
             val bodySize = fontSize.toFloat() * density.fontScale * density.density
+            var scaleAccum by remember { mutableFloatStateOf(1f) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(scrollState)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            scaleAccum *= zoom
+                            if (scaleAccum > 1.12f || scaleAccum < 0.88f) {
+                                val delta = if (scaleAccum > 1f) 1 else -1
+                                onFontSizeChange(fontSize + delta)
+                                scaleAccum = 1f
+                            }
+                        }
+                    }
                     .padding(bottom = 8.dp),
             ) {
                 androidx.compose.ui.viewinterop.AndroidView(
