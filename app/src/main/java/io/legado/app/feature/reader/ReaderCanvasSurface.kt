@@ -1043,8 +1043,36 @@ fun ReaderCanvasSurface(
         }
         .clipToBounds()
         .background(backgroundColor)
-        // Foundation 在 API 28 以下将其降级为 no-op；这里无需另建低版本的昂贵位图快照。
-        .magnifier(sourceCenter = { selectionMagnifierSource ?: Offset.Unspecified }, zoom = 2.8f)
+        // 自定义文字选择放大窗：基于同一份页面 RenderNode 像素级放大，排版与原文完全一致
+        .drawWithContent {
+            drawContent()
+            val src = selectionMagnifierSource
+            if (src != null && src != Offset.Unspecified) {
+                val winW = size.width * 0.7f
+                val winH = 96.dp.toPx()
+                val zoom = 1.8f
+                val left = (src.x - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
+                val top = (src.y - winH - 16.dp.toPx()).coerceAtLeast(0f)
+                // 放大窗背景
+                drawRect(
+                    color = backgroundColor,
+                    topLeft = Offset(left, top),
+                    size = androidx.compose.ui.geometry.Size(winW, winH),
+                )
+                // 在同一 RenderNode 上做 clip + translate + scale，实现原样放大
+                clipRect(left, top, left + winW, top + winH) {
+                    withTransform({
+                        translate(
+                            left - src.x * zoom + winW / 2f,
+                            top - src.y * zoom + winH / 2f,
+                        )
+                        scale(zoom, zoom)
+                    }) {
+                        drawPageSnapshot(null, baseSnapshotLayer, size.width.toInt(), size.height.toInt())
+                    }
+                }
+            }
+        }
         .pointerInput(transitionMode, current.widthPx, current.heightPx, configuredTouchSlopPx) {
             val pageTouchSlop = ReaderGestureSettingsPolicy.touchSlopPx(
                 viewConfiguration.touchSlop,
