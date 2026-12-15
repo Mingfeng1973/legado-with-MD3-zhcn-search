@@ -309,7 +309,8 @@ private fun AnnotationPanel(
                 )
             }
             // 直接用 legado 提取的原文（自带段落缩进与分隔），不再改写换行
-            val normalized = content
+            // 去掉正文里残留的 <img src="..."> 标签文本（注释窗只显示文字，不显示图片）
+            val normalized = content.replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "")
             // 正文开头常重复章节标题，已单独居中显示，这里去掉避免重复
             val body = when {
                 loading -> stringResource(R.string.annotation_loading)
