@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,18 +15,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
+import androidx.compose.ui.window.Dialog
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -43,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -89,9 +92,11 @@ fun AnnotationDrawer(
     var showPicker by remember { mutableStateOf(false) }
     var pickingFab by remember { mutableStateOf(true) }
     var showSettings by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchBody by remember { mutableStateOf("") }
+    var searchTarget by remember { mutableIntStateOf(-1) }
 
     var showPanel by remember { mutableStateOf(false) }
-    var panelHeight by remember { mutableFloatStateOf(300f) }
     Box(Modifier.fillMaxSize()) {
         if (showPanel) {
             AnnotationPanel(
@@ -99,13 +104,10 @@ fun AnnotationDrawer(
                 panelColorInt = panelColorInt,
                 fontSize = fontSize,
                 fontWeight = fontWeight,
-                panelHeight = panelHeight,
-                onHeightChange = { panelHeight = it.coerceIn(180f, 600f) },
                 onOpenSettings = { showSettings = true },
-                onFontSizeChange = { newSize ->
-                    fontSize = newSize.coerceIn(9, 24)
-                    onSaveFontSize(fontSize)
-                },
+                onOpenSearch = { text -> searchBody = text; showSearch = true },
+                searchTarget = searchTarget,
+                onSearchTargetConsumed = { searchTarget = -1 },
                 onLoadChapter = onLoadChapter,
                 mainChapterIndex = mainChapterIndex,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -115,8 +117,15 @@ fun AnnotationDrawer(
             expanded = showPanel,
             colorInt = fabColorInt,
             onClick = { showPanel = !showPanel },
-            expandedOffset = panelHeight,
             modifier = Modifier.align(Alignment.BottomEnd),
+        )
+    }
+
+    if (showSearch) {
+        AnnotationSearchDialog(
+            body = searchBody,
+            onDismiss = { showSearch = false },
+            onPick = { target -> showSearch = false; searchTarget = target },
         )
     }
 
@@ -210,16 +219,14 @@ private fun AnnotationFab(
     expanded: Boolean,
     colorInt: Int,
     onClick: () -> Unit,
-    expandedOffset: Float = 300f,
     modifier: Modifier = Modifier,
 ) {
     val fabColor = Color(colorInt)
     val fabContent = if (fabColor.luminance() > 0.5f) Color.Black else Color.White
     val fabBorder = if (fabColor.luminance() > 0.5f) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
-    val bottomDp = if (expanded) (expandedOffset + 20).dp else 44.dp
     Box(
         modifier = modifier
-            .padding(end = 12.dp, bottom = bottomDp)
+            .padding(end = 12.dp, bottom = if (expanded) 320.dp else 44.dp)
             .size(32.dp)
             .clip(CircleShape)
             .background(fabColor)
@@ -241,10 +248,10 @@ private fun AnnotationPanel(
     panelColorInt: Int,
     fontSize: Int,
     fontWeight: Int,
-    panelHeight: Float,
-    onHeightChange: (Float) -> Unit,
     onOpenSettings: () -> Unit,
-    onFontSizeChange: (Int) -> Unit,
+    onOpenSearch: (String) -> Unit,
+    searchTarget: Int,
+    onSearchTargetConsumed: () -> Unit,
     onLoadChapter: suspend (Int) -> Pair<String, String>,
     mainChapterIndex: Int,
     modifier: Modifier = Modifier,
@@ -259,14 +266,8 @@ private fun AnnotationPanel(
     var loading by remember { mutableStateOf(true) }
     var loadGeneration by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
-    // 按章节记住滚动位置：切走时保存，切回时恢复
-    val scrollPositions = remember { mutableMapOf<Int, Int>() }
-    var searchQuery by remember { mutableStateOf("") }
 
     fun load(index: Int) {
-        // 切章前记住当前章的滚动位置
-        scrollPositions[chapterIndex] = scrollState.value
-        chapterIndex = index
         if (chapterCount <= 0) {
             content = ""
             loading = false
@@ -280,14 +281,34 @@ private fun AnnotationPanel(
             if (generation == loadGeneration) {
                 chapterTitle = title
                 content = text
-                // 恢复本章上次的滚动位置（没有则从头）
-                scrollState.scrollTo(scrollPositions[index] ?: 0)
+                scrollState.animateScrollTo(0)
                 loading = false
             }
         }
     }
 
+    // 正文文本（去掉 img 标签、重复标题），供显示与搜索跳转共用
+    val normalized = content.replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "[图片]")
+    val body = when {
+        loading -> stringResource(R.string.annotation_loading)
+        content.isBlank() -> stringResource(R.string.annotation_empty)
+        else -> if (chapterTitle.isNotBlank() && normalized.trimStart().startsWith(chapterTitle)) {
+            normalized.trimStart().removePrefix(chapterTitle)
+        } else normalized
+    }
+
     LaunchedEffect(Unit) { load(chapterIndex) }
+
+    // 搜索结果选中后：按比例滚动到正文对应位置
+    LaunchedEffect(searchTarget) {
+        if (searchTarget >= 0 && body.isNotBlank()) {
+            val ratio = searchTarget.toFloat() / body.length.coerceAtLeast(1)
+            kotlinx.coroutines.delay(100)
+            val max = scrollState.maxValue
+            if (max > 0) scrollState.animateScrollTo((max * ratio).toInt())
+            onSearchTargetConsumed()
+        }
+    }
 
     // 主窗口翻章时，小窗延迟跟随：等用户真停在新章再切，避免滑过头又滑回导致来回跳
     LaunchedEffect(mainChapterIndex) {
@@ -308,30 +329,10 @@ private fun AnnotationPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(panelHeight.dp)
+            .height(300.dp)
             .background(panelColor)
             .padding(horizontal = sidePadding),
     ) {
-        // 顶部拖动把手：上下拖动调整面板高度
-        val dragDensity = androidx.compose.ui.platform.LocalDensity.current.density
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures { _, dragAmount ->
-                        // dragAmount 是 px，panelHeight 是 dp，按密度换算后更顺滑
-                        onHeightChange(panelHeight - dragAmount / dragDensity)
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier.size(width = 40.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(panelContent.copy(alpha = 0.4f))
-            )
-        }
         if (ReadBook.book == null || chapterCount <= 0) {
             Text(
                 text = stringResource(R.string.annotation_no_book),
@@ -352,48 +353,6 @@ private fun AnnotationPanel(
                         .padding(bottom = 6.dp),
                 )
             }
-            // 直接用 legado 提取的原文（自带段落缩进与分隔），不再改写换行
-            // 去掉正文里残留的 <img src="..."> 标签文本（注释窗只显示文字，不显示图片）
-            val normalized = content.replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "[图片]")
-            // 正文开头常重复章节标题，已单独居中显示，这里去掉避免重复
-            val body = when {
-                loading -> stringResource(R.string.annotation_loading)
-                content.isBlank() -> stringResource(R.string.annotation_empty)
-                else -> if (chapterTitle.isNotBlank() && normalized.trimStart().startsWith(chapterTitle)) {
-                    // 只去掉重复的标题文字，保留其后的段首缩进（　　）
-                    normalized.trimStart().removePrefix(chapterTitle)
-                } else normalized
-            }
-            // 窗内搜索：输入关键词定位到正文对应位置
-            TextField(
-                value = searchQuery,
-                onValueChange = { q ->
-                    searchQuery = q
-                    if (q.isNotBlank()) {
-                        val idx = body.indexOf(q, ignoreCase = true)
-                        if (idx >= 0) {
-                            val ratio = idx.toFloat() / body.length.coerceAtLeast(1)
-                            scope.launch {
-                                kotlinx.coroutines.delay(100)
-                                val max = scrollState.maxValue
-                                if (max > 0) scrollState.animateScrollTo((max * ratio).toInt())
-                                else {
-                                    // maxValue 还没算出来时重试几次
-                                    repeat(5) {
-                                        kotlinx.coroutines.delay(100)
-                                        val m = scrollState.maxValue
-                                        if (m > 0) { scrollState.animateScrollTo((m * ratio).toInt()); return@repeat }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                singleLine = true,
-                placeholder = { Text(stringResource(R.string.annotation_search_hint), style = LegadoTheme.typography.labelSmall) },
-                textStyle = LegadoTheme.typography.bodySmall,
-                modifier = Modifier.fillMaxWidth().height(48.dp).padding(bottom = 2.dp),
-            )
             // 字体跟随主窗；字重变化时重新加载 Typeface
             val bodyTypeface = androidx.compose.runtime.remember(fontWeight) {
                 val cfg = io.legado.app.help.config.ReadBookConfig
@@ -474,9 +433,92 @@ private fun AnnotationPanel(
                 }) {
                     Icon(Icons.Default.ArrowForward, contentDescription = null, tint = panelContent)
                 }
+                // 搜索按钮：打开大弹窗搜索注释内容
+                IconButton(onClick = { onOpenSearch(body) }) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = panelContent)
+                }
                 // 设置按钮：颜色、字号、字重、字体都在这里
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Default.Settings, contentDescription = null, tint = panelContent)
+                }
+            }
+        }
+    }
+}
+
+/** 注释窗全文搜索大弹窗：输入框 + 结果列表，点结果跳到正文对应位置。 */
+@Composable
+private fun AnnotationSearchDialog(
+    body: String,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    data class Hit(val index: Int, val snippet: String, val percent: Int)
+    val hits = remember(query, body) {
+        if (query.isBlank() || body.isBlank()) emptyList()
+        else {
+            val result = mutableListOf<Hit>()
+            var from = 0
+            while (from <= body.length - query.length && result.size < 500) {
+                val i = body.indexOf(query, from, ignoreCase = true)
+                if (i < 0) break
+                val start = (i - 20).coerceAtLeast(0)
+                val end = (i + query.length + 20).coerceAtMost(body.length)
+                val snippet = (if (start > 0) "…" else "") +
+                        body.substring(start, end).replace("\n", " ") +
+                        (if (end < body.length) "…" else "")
+                val pct = (i * 100 / body.length.coerceAtLeast(1))
+                result += Hit(i, snippet, pct)
+                from = i + query.length
+            }
+            result
+        }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = LegadoTheme.colorScheme.surfaceContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(400.dp),
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.annotation_search_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.annotation_search_result_count, hits.size),
+                    style = LegadoTheme.typography.labelMedium,
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    itemsIndexed(hits) { idx, hit ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(hit.index) }
+                                .padding(vertical = 6.dp),
+                        ) {
+                            Text(
+                                "${idx + 1}. ${hit.snippet}",
+                                style = LegadoTheme.typography.bodySmall,
+                                color = LegadoTheme.colorScheme.onSurface,
+                                maxLines = 3,
+                            )
+                            Text(
+                                stringResource(R.string.annotation_search_position, hit.percent),
+                                style = LegadoTheme.typography.labelSmall,
+                                color = LegadoTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
