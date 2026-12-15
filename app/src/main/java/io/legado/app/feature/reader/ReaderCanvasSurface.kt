@@ -26,7 +26,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.magnifier
+import android.os.Build
+import android.widget.Magnifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -428,6 +430,37 @@ fun ReaderCanvasSurface(
     var selectionDragHandleCenter by remember { mutableStateOf<Offset?>(null) }
     var selectionDragEndpoint by remember { mutableStateOf<ReaderSelectionEndpoint?>(null) }
     val selectionHandleRadiusPx = with(LocalDensity.current) { SelectionHandleRadius.toPx() }
+
+    // 原生 Magnifier：系统抓屏放大，排版与原文一致；setSize 自定义大尺寸
+    val hostView = LocalView.current
+    val magDensity = LocalDensity.current
+    val nativeMagnifier = remember(hostView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val w = with(magDensity) { 260.dp.toPx() }.toInt()
+                val h = with(magDensity) { 110.dp.toPx() }.toInt()
+                Magnifier.Builder(hostView)
+                    .setSize(w, h)
+                    .setCornerRadius(12f * magDensity.density)
+                    .setInitialZoom(1.6f)
+                    .setDefaultSourceToMagnifierOffset(0, -(h / 2 + 20))
+                    .build()
+            } catch (e: Exception) {
+                null
+            }
+        } else null
+    }
+    DisposableEffect(nativeMagnifier) {
+        onDispose { nativeMagnifier?.dismiss() }
+    }
+    LaunchedEffect(selectionMagnifierSource) {
+        val src = selectionMagnifierSource
+        if (nativeMagnifier != null && src != null && src != Offset.Unspecified) {
+            nativeMagnifier.show(src.x, src.y)
+        } else {
+            nativeMagnifier?.dismiss()
+        }
+    }
     var selectionMenuVisible by remember { mutableStateOf(false) }
     var selectionLayoutRevision by remember { mutableLongStateOf(current.layoutRevision) }
     LaunchedEffect(
@@ -1043,42 +1076,7 @@ fun ReaderCanvasSurface(
         }
         .clipToBounds()
         .background(backgroundColor)
-        // 自定义文字选择放大窗：基于同一份页面 RenderNode 像素级放大，排版与原文完全一致
-        .drawWithContent {
-            drawContent()
-            val src = selectionMagnifierSource
-            if (src != null && src != Offset.Unspecified) {
-                val winW = size.width * 0.7f
-                val winH = 96.dp.toPx()
-                val zoom = 1.8f
-                val left = (src.x - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
-                val top = (src.y - winH - 16.dp.toPx()).coerceAtLeast(0f)
-                drawRect(
-                    color = backgroundColor,
-                    topLeft = Offset(left, top),
-                    size = androidx.compose.ui.geometry.Size(winW, winH),
-                )
-                clipRect(left, top, left + winW, top + winH) {
-                    withTransform({
-                        translate(
-                            left - src.x * zoom + winW / 2f,
-                            top - src.y * zoom + winH / 2f,
-                        )
-                        scale(zoom, zoom)
-                    }) {
-                        // 优先用页面位图快照（正常阅读态 layer 已卸载，内容在 bitmap 里）
-                        val key = pageSnapshotKey(
-                            pages.current ?: return@withTransform,
-                            backgroundColor, backgroundImage, backgroundImageAlpha,
-                            selectionColor, textAccentColor, textSelection,
-                            selectionPreviewStyle, size.width.toInt(), size.height.toInt(),
-                        )
-                        val bitmap = pageSnapshots.get(key)
-                        drawPageSnapshot(bitmap, baseSnapshotLayer, size.width.toInt(), size.height.toInt())
-                    }
-                }
-            }
-        }
+        // 放大镜交给原生 Magnifier（见下方 NativeSelectionMagnifier），可自定义大尺寸
         .pointerInput(transitionMode, current.widthPx, current.heightPx, configuredTouchSlopPx) {
             val pageTouchSlop = ReaderGestureSettingsPolicy.touchSlopPx(
                 viewConfiguration.touchSlop,
