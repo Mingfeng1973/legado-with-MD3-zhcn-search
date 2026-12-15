@@ -1053,13 +1053,11 @@ fun ReaderCanvasSurface(
                 val zoom = 1.8f
                 val left = (src.x - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
                 val top = (src.y - winH - 16.dp.toPx()).coerceAtLeast(0f)
-                // 放大窗背景
                 drawRect(
                     color = backgroundColor,
                     topLeft = Offset(left, top),
                     size = androidx.compose.ui.geometry.Size(winW, winH),
                 )
-                // 在同一 RenderNode 上做 clip + translate + scale，实现原样放大
                 clipRect(left, top, left + winW, top + winH) {
                     withTransform({
                         translate(
@@ -1068,7 +1066,15 @@ fun ReaderCanvasSurface(
                         )
                         scale(zoom, zoom)
                     }) {
-                        drawPageSnapshot(null, baseSnapshotLayer, size.width.toInt(), size.height.toInt())
+                        // 优先用页面位图快照（正常阅读态 layer 已卸载，内容在 bitmap 里）
+                        val key = pageSnapshotKey(
+                            pages.current ?: return@withTransform,
+                            backgroundColor, backgroundImage, backgroundImageAlpha,
+                            selectionColor, textAccentColor, textSelection,
+                            selectionPreviewStyle, size.width.toInt(), size.height.toInt(),
+                        )
+                        val bitmap = pageSnapshots.get(key)
+                        drawPageSnapshot(bitmap, baseSnapshotLayer, size.width.toInt(), size.height.toInt())
                     }
                 }
             }
