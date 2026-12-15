@@ -727,7 +727,7 @@ fun ReadBookRouteScreen(
                 backgroundImage = readerBackground.drawable,
                 backgroundRevision = readerBackground.revision,
                 backgroundImageAlpha = readerBackgroundAlpha(state.styleConfig.bgAlpha),
-                selectionColor = LegadoTheme.colorScheme.primary.copy(alpha = 0.28f),
+                selectionColor = LegadoTheme.colorScheme.primary.copy(alpha = 0.45f),
                     selectionPreviewStyle = markingState.previewStyle,
                 textAccentColor = Color(state.sheetConfig.textAccentColor),
                 autoPageIndicatorColor = LegadoTheme.colorScheme.primary,
