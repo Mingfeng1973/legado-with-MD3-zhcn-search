@@ -1044,7 +1044,7 @@ fun ReaderCanvasSurface(
         .clipToBounds()
         .background(backgroundColor)
         // Foundation 在 API 28 以下将其降级为 no-op；这里无需另建低版本的昂贵位图快照。
-        .magnifier(sourceCenter = { selectionMagnifierSource ?: Offset.Unspecified }, zoom = 1.2f)
+        .magnifier(sourceCenter = { selectionMagnifierSource ?: Offset.Unspecified }, zoom = 2.8f)
         .pointerInput(transitionMode, current.widthPx, current.heightPx, configuredTouchSlopPx) {
             val pageTouchSlop = ReaderGestureSettingsPolicy.touchSlopPx(
                 viewConfiguration.touchSlop,
