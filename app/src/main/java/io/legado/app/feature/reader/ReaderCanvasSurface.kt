@@ -437,13 +437,21 @@ fun ReaderCanvasSurface(
     val nativeMagnifier = remember(hostView) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                val w = with(magDensity) { 260.dp.toPx() }.toInt()
+                val w = with(magDensity) { 340.dp.toPx() }.toInt()
                 val h = with(magDensity) { 110.dp.toPx() }.toInt()
+                // 浅灰色半透明圆角覆盖层，让放大窗与主窗背景有对比
+                val overlay = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 12f * magDensity.density
+                    setColor(0x22B0B0B0) // 浅灰半透明
+                    setStroke((1.5f * magDensity.density).toInt(), 0x55FFFFFF.toInt())
+                }
                 Magnifier.Builder(hostView)
                     .setSize(w, h)
                     .setCornerRadius(12f * magDensity.density)
                     .setInitialZoom(1.6f)
                     .setDefaultSourceToMagnifierOffset(0, -(h / 2 + 20))
+                    .setOverlay(overlay)
                     .build()
             } catch (e: Exception) {
                 null
@@ -453,13 +461,14 @@ fun ReaderCanvasSurface(
     DisposableEffect(nativeMagnifier) {
         onDispose { nativeMagnifier?.dismiss() }
     }
+    // 同步更新放大镜位置（拖动时每帧直接调用，避免重组/协程调度的延迟，跟手更顺滑）
+    fun syncMagnifier(src: Offset?) {
+        val mag = nativeMagnifier ?: return
+        if (src != null && src != Offset.Unspecified) mag.show(src.x, src.y)
+        else mag.dismiss()
+    }
     LaunchedEffect(selectionMagnifierSource) {
-        val src = selectionMagnifierSource
-        if (nativeMagnifier != null && src != null && src != Offset.Unspecified) {
-            nativeMagnifier.show(src.x, src.y)
-        } else {
-            nativeMagnifier?.dismiss()
-        }
+        syncMagnifier(selectionMagnifierSource)
     }
     var selectionMenuVisible by remember { mutableStateOf(false) }
     var selectionLayoutRevision by remember { mutableLongStateOf(current.layoutRevision) }
@@ -1226,6 +1235,7 @@ fun ReaderCanvasSurface(
                             it,
                             ReaderSelectionEndpoint.FOCUS,
                         )
+                        syncMagnifier(selectionMagnifierSource)
                         if (latestSelectionHapticsEnabled) {
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
@@ -1365,6 +1375,7 @@ fun ReaderCanvasSurface(
                                         draggedHandleCenter = draggedHandleCenter,
                                     )
                                 }
+                                syncMagnifier(selectionMagnifierSource)
                                 change.consume()
                             }
                             continue
