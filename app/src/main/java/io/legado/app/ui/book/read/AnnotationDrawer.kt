@@ -506,8 +506,29 @@ private fun AnnotationSearchDialog(
                                 .clickable { onPick(hit.index) }
                                 .padding(vertical = 6.dp),
                         ) {
+                            val full = "${idx + 1}. ${hit.snippet}"
+                            val annotated = androidx.compose.ui.text.buildAnnotatedString {
+                                append(full)
+                                if (query.isNotBlank()) {
+                                    var searchFrom = 0
+                                    while (true) {
+                                        val at = full.indexOf(query, searchFrom, ignoreCase = true)
+                                        if (at < 0) break
+                                        addStyle(
+                                            style = androidx.compose.ui.text.SpanStyle(
+                                                color = LegadoTheme.colorScheme.primary,
+                                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                                background = LegadoTheme.colorScheme.primaryContainer,
+                                            ),
+                                            start = at,
+                                            end = at + query.length,
+                                        )
+                                        searchFrom = at + query.length
+                                    }
+                                }
+                            }
                             Text(
-                                "${idx + 1}. ${hit.snippet}",
+                                text = annotated,
                                 style = LegadoTheme.typography.bodySmall,
                                 color = LegadoTheme.colorScheme.onSurface,
                                 maxLines = 3,
