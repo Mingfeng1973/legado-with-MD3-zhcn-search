@@ -4116,4 +4116,6 @@
     <string name="annotation_font_follow">字体：跟随主窗（%1$s）</string>
     <string name="annotation_font_follow_system">系统字体</string>
     <string name="annotation_search_hint">搜索注释内容…</string>
+    <string name="annotation_search_result_count">结果 %1$d</string>
+    <string name="annotation_search_position">位置 %1$d%%</string>
 </resources>
