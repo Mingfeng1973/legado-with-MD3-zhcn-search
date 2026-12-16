@@ -142,16 +142,34 @@ object Backup {
         }
     }
 
-    suspend fun backupLocked(context: Context, path: String?, mode: String = "both") {
+    suspend fun backupLocked(
+        context: Context,
+        path: String?,
+        mode: String = "both",
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
         BackupRestoreLock.withLock {
             withContext(IO) {
-                backup(context, path, mode)
+                backup(context, path, mode, onProgress)
             }
         }
     }
 
-    private suspend fun backup(context: Context, path: String?, mode: String = "both") {
+    private suspend fun backup(
+        context: Context,
+        path: String?,
+        mode: String = "both",
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
         LogUtils.d(TAG, "开始备份 path:$path")
+        // 进度按“备份阶段”推进：每个阶段在写入前报一次，总数在下面统计
+        var doneSteps = 0
+        val totalSteps = 30
+        fun report() {
+            doneSteps += 1
+            onProgress(doneSteps, totalSteps)
+        }
+        report()
         LocalConfig.lastBackup = System.currentTimeMillis()
         val aes = BackupAES()
         FileUtils.delete(backupPath)
@@ -161,57 +179,73 @@ object Backup {
             backupPath,
         )
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制
+        report()
         if (BackupConfig.dbIsNotIgnored("bookmark", true)) {
             writeListToJson(appDb.bookmarkDao.all, "bookmark.json", backupPath)
             writeListToJson(appDb.bookMarkingDao.all, "bookMarking.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("bookGroup", true)) {
             writeListToJson(appDb.bookGroupDao.all, "bookGroup.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("bookSeries", true)) {
             writeListToJson(appDb.bookSeriesDao.all(), "bookSeries.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("bookSource", true)) {
             writeListToJson(appDb.bookSourceDao.all, "bookSource.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("rssSource", true)) {
             writeListToJson(appDb.rssSourceDao.all, "rssSources.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("rssStar", true)) {
             writeListToJson(appDb.rssStarDao.all, "rssStar.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("replaceRule", true)) {
             writeListToJson(appDb.replaceRuleDao.all, "replaceRule.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("readRecord", true)) {
             writeListToJson(appDb.readRecordDao.all, "readRecord.json", backupPath)
             writeListToJson(appDb.readRecordDao.allDetail, "readRecordDetail.json", backupPath)
             writeListToJson(appDb.readRecordDao.allSession, "readRecordSession.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("searchHistory", true)) {
             writeListToJson(appDb.searchKeywordDao.all, "searchHistory.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("sourceSub", true)) {
             writeListToJson(appDb.ruleSubDao.all, "sourceSub.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("txtTocRule", true)) {
             writeListToJson(appDb.txtTocRuleDao.all, "txtTocRule.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("httpTTS", true)) {
             val snapshot = GlobalContext.get().get<HttpTtsRepository>().backupSnapshot()
             writeListToJson(snapshot.sources, "httpTTS.json", backupPath)
             // 空数组也要写出，用来区分旧备份未保存音色与确实没有音色。
             File(backupPath, "httpTtsVoices.json").writeText(GSON.toJson(snapshot.voices))
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("keyboardAssists", true)) {
             writeListToJson(appDb.keyboardAssistsDao.all, "keyboardAssists.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("dictRule", true)) {
             writeListToJson(appDb.dictRuleDao.all, "dictRule.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("homepageModules", true)) {
             writeListToJson(appDb.homepageModuleDao.getAll(), "homepageModules.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("homepageCustomSets", true)) {
             writeListToJson(
                 appDb.homepageCustomSetDao.getAll(),
@@ -219,15 +253,19 @@ object Backup {
                 backupPath
             )
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("highlightRule", true)) {
             writeListToJson(appDb.highlightRuleDao.getAll(), "highlightRule.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("highlightTagRule", true)) {
             writeListToJson(appDb.highlightTagRuleDao.getAll(), "highlightTagRule.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("tagGroupRule", true)) {
             writeListToJson(appDb.tagGroupRuleDao.getAll(), "tagGroupRule.json", backupPath)
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("server", true)) {
             GSON.toJson(appDb.serverDao.all).let { json ->
                 aes.runCatching {
@@ -239,6 +277,7 @@ object Backup {
             }
         }
         currentCoroutineContext().ensureActive()
+        report()
         if (!BackupConfig.backupIgnoreReadConfig) {
             readStyleGateway.exportConfigsJson().let {
                 FileUtils.createFileIfNotExist(backupPath + File.separator + ReadBookConfig.configFileName)
@@ -249,16 +288,19 @@ object Backup {
                     .writeText(it)
             }
         }
+        report()
         if (!BackupConfig.backupIgnoreThemeConfig) {
             GSON.toJson(ThemeConfigStore.configList).let {
                 FileUtils.createFileIfNotExist(backupPath + File.separator + ThemeConfigStore.configFileName)
                     .writeText(it)
             }
         }
+        report()
         DirectLinkUpload.getConfig()?.let {
             FileUtils.createFileIfNotExist(backupPath + File.separator + DirectLinkUpload.ruleFileName)
                 .writeText(GSON.toJson(it))
         }
+        report()
         if (!BackupConfig.backupIgnoreCoverConfig) {
             BookCover.getConfig()?.let {
                 FileUtils.createFileIfNotExist(backupPath + File.separator + BookCover.configFileName)
@@ -266,6 +308,7 @@ object Backup {
             }
         }
         currentCoroutineContext().ensureActive()
+        report()
         val configMap = AppConfigStore.preferences.asMap()
             .mapKeys { it.key.name }
             .toMutableMap()
@@ -317,6 +360,7 @@ object Backup {
             .writeText(xmlBuilder.toString())
 
         currentCoroutineContext().ensureActive()
+        report()
         backupBubblePackages(backupPath)
         val zipFileName = getNowZipFileName()
         val paths = (
@@ -332,6 +376,7 @@ object Backup {
         } else {
             zipFileName
         }
+        report()
         if (ZipUtils.zipFiles(paths, zipFilePath)) {
             if (mode == "both" || mode == "local") {
                 when {
@@ -356,9 +401,11 @@ object Backup {
                 }
             }
         }
+        report()
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
         currentCoroutineContext().ensureActive()
+        report()
         readStyleGateway.allBackgroundImagePaths().map {
             if (it.contains(File.separator)) {
                 File(it)
