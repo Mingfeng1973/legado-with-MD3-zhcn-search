@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -49,6 +50,7 @@ import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.AppTextField
+import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.SplicedColumnGroup
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.card.SelectionItemCard
@@ -552,6 +554,20 @@ private fun BackupConfigDialogs(
         show = loading != null,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissDialog) },
         title = loading?.let { stringResource(it.titleRes) }.orEmpty(),
+        content = if (loading != null && loading.total > 0) {
+            {
+                Column(Modifier.fillMaxWidth()) {
+                    AppText("${loading.done}/${loading.total}")
+                    AppLinearProgressIndicator(
+                        progress = (loading.done.toFloat() / loading.total.coerceAtLeast(1))
+                            .coerceIn(0f, 1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                }
+            }
+        } else null,
     )
 }
 
