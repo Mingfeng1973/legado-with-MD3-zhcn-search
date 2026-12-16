@@ -15,6 +15,9 @@
     <string name="webdav_cache_backup_s">Export to local and back up to the exports directory under the legado folder</string>
     <string name="backup_path">Backup Dir</string>
     <string name="select_backup_path">Please select a backup path.</string>
+    <string name="backup_path_not_set">Please set a backup path first.</string>
+    <string name="backup_covers">Backup Covers</string>
+    <string name="backup_covers_summary">Include local book, group and series covers; turn off to reduce backup size</string>
     <string name="menu_import_old_version">Import Legacy Data</string>
     <string name="menu_import_github">Import github data</string>
     <string name="menu_replace_rule">Replacement</string>
