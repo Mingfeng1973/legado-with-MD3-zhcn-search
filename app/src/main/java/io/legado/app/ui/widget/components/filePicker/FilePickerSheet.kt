@@ -24,6 +24,7 @@ fun FilePickerSheet(
     onDismissRequest: () -> Unit,
     title: String = stringResource(R.string.select_operation),
     onSelectSysDir: (() -> Unit)? = null,
+    onSelectAppDir: (() -> Unit)? = null,
     onSelectSysFile: ((Array<String>) -> Unit)? = null,
     onSelectSysFiles: ((Array<String>) -> Unit)? = null,
     onManualInput: (() -> Unit)? = null,
@@ -39,6 +40,14 @@ fun FilePickerSheet(
             OptionCard(
                 icon = Icons.Default.FolderOpen,
                 text = stringResource(R.string.sys_folder_picker),
+                onClick = it
+            )
+        }
+
+        onSelectAppDir?.let {
+            OptionCard(
+                icon = Icons.Default.FolderOpen,
+                text = "应用内选择文件夹（一次授权）",
                 onClick = it
             )
         }
