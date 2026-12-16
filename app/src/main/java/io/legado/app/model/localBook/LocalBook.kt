@@ -29,6 +29,7 @@ import io.legado.app.help.book.addType
 import io.legado.app.help.book.archiveName
 import io.legado.app.help.book.cacheLocalUri
 import io.legado.app.help.book.canSafelyRebindTo
+import io.legado.app.help.book.directLocalFileIfGranted
 import io.legado.app.help.book.getArchiveUri
 import io.legado.app.help.book.getLocalUri
 import io.legado.app.help.book.getRemoteUrl
@@ -122,6 +123,9 @@ object LocalBook {
         return kotlin.runCatching {
             val uri = book.bookUrl.toUri()
             if (uri.isContentScheme()) {
+                uri.directLocalFileIfGranted()?.let { file ->
+                    return@runCatching file.lastModified()
+                }
                 val modified = DocumentFile.fromSingleUri(appCtx, uri)?.lastModified() ?: 0L
                 if (modified != 0L || !book.isLocalManga || book.isLocalMangaArchive) {
                     return@runCatching modified
