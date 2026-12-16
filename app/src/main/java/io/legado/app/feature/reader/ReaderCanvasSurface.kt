@@ -19,6 +19,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -26,9 +29,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import android.os.Build
-import android.widget.Magnifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -425,58 +425,14 @@ fun ReaderCanvasSurface(
     // API 28+ 的平台放大镜直接采样当前 Compose View；未指定 sourceCenter 时会立即隐藏。
     // 采样点始终是正在移动的文字端点，而不是被把手遮挡的手指位置。
     var selectionMagnifierSource by remember { mutableStateOf<Offset?>(null) }
+    // 手指当前在屏幕上的位置（放大窗据此避让手指），读取只在绘制期
+    var selectionFingerPosition by remember { mutableStateOf<Offset?>(null) }
     // 拖动中的圆柄属于指针反馈，不属于吸附后的文字布局。二者分离后，端点跨行
     // 可以更新竖线和选区，而圆柄仍沿手指的连续轨迹移动。
     var selectionDragHandleCenter by remember { mutableStateOf<Offset?>(null) }
     var selectionDragEndpoint by remember { mutableStateOf<ReaderSelectionEndpoint?>(null) }
     val selectionHandleRadiusPx = with(LocalDensity.current) { SelectionHandleRadius.toPx() }
 
-    // 原生 Magnifier：系统抓屏放大，排版与原文一致；setSize 自定义大尺寸
-    val hostView = LocalView.current
-    val magDensity = LocalDensity.current
-    val nativeMagnifier = remember(hostView) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                val w = with(magDensity) { 300.dp.toPx() }.toInt()
-                val h = with(magDensity) { 100.dp.toPx() }.toInt()
-                // 纯白不透明圆角边框（内部保持透明，放大的原文才可见）
-                val overlay = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                    cornerRadius = 12f * magDensity.density
-                    setColor(0x00FFFFFF) // 内部透明，不遮挡放大内容
-                    setStroke((2f * magDensity.density).toInt(), 0xFFFFFFFF.toInt()) // 纯白不透明边框
-                }
-                Magnifier.Builder(hostView)
-                    .setSize(w, h)
-                    .setCornerRadius(12f * magDensity.density)
-                    .setInitialZoom(1.6f)
-                    .setOverlay(overlay)
-                    .build()
-            } catch (e: Exception) {
-                null
-            }
-        } else null
-    }
-    DisposableEffect(nativeMagnifier) {
-        onDispose { nativeMagnifier?.dismiss() }
-    }
-    // 放大窗纵向固定在首次出现的高度，窗口只左右移动；采样源仍跟手，内容自由移动
-    var magFixedY by remember { mutableFloatStateOf(-1f) }
-    // 同步更新放大镜（拖动时每帧直接调用，跟手丝滑）
-    // show(源x, 源y, 窗x, 窗y)：源跟手决定放大内容，窗y 固定、窗x 跟手
-    fun syncMagnifier(src: Offset?) {
-        val mag = nativeMagnifier ?: return
-        if (src != null && src != Offset.Unspecified) {
-            if (magFixedY < 0f) magFixedY = src.y
-            mag.show(src.x, src.y, src.x, magFixedY)
-        } else {
-            mag.dismiss()
-            magFixedY = -1f
-        }
-    }
-    LaunchedEffect(selectionMagnifierSource) {
-        syncMagnifier(selectionMagnifierSource)
-    }
     var selectionMenuVisible by remember { mutableStateOf(false) }
     var selectionLayoutRevision by remember { mutableLongStateOf(current.layoutRevision) }
     LaunchedEffect(
@@ -1092,7 +1048,6 @@ fun ReaderCanvasSurface(
         }
         .clipToBounds()
         .background(backgroundColor)
-        // 放大镜交给原生 Magnifier（见下方 NativeSelectionMagnifier），可自定义大尺寸
         .pointerInput(transitionMode, current.widthPx, current.heightPx, configuredTouchSlopPx) {
             val pageTouchSlop = ReaderGestureSettingsPolicy.touchSlopPx(
                 viewConfiguration.touchSlop,
@@ -1238,11 +1193,11 @@ fun ReaderCanvasSurface(
                     if (!latestSelectionEnabled || latestAutoPageActive) return@launch
                     ReaderSelectionPolicy.startWord(page, down.position.x, downPageY)?.let {
                         textSelection = it
+                        selectionFingerPosition = down.position
                         selectionMagnifierSource = selectionCursorCenter(
                             it,
                             ReaderSelectionEndpoint.FOCUS,
                         )
-                        syncMagnifier(selectionMagnifierSource)
                         if (latestSelectionHapticsEnabled) {
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
@@ -1262,6 +1217,7 @@ fun ReaderCanvasSurface(
                                 change.position.x, change.position.y, change.uptimeMillis)
                         }
                         pointerPosition = change.position
+                        if (textSelection != null) selectionFingerPosition = change.position
                         if (!change.pressed) {
                             released = true; break
                         }
@@ -1382,7 +1338,6 @@ fun ReaderCanvasSurface(
                                         draggedHandleCenter = draggedHandleCenter,
                                     )
                                 }
-                                syncMagnifier(selectionMagnifierSource)
                                 change.consume()
                             }
                             continue
@@ -2078,6 +2033,21 @@ fun ReaderCanvasSurface(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+        SelectionMagnifierWindow(
+            source = { selectionMagnifierSource },
+            finger = { selectionFingerPosition },
+            page = current,
+            pages = pages,
+            transitionMode = transitionMode,
+            scrollOffset = { scrollOffset },
+            selectionColor = selectionColor,
+            textAccentColor = textAccentColor,
+            activeSelection = textSelection,
+            selectionPreviewStyle = selectionPreviewStyle,
+            cachedImage = cachedImage,
+            redrawSignal = redrawSignal,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -2257,6 +2227,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
     imageProvider: (ReaderElement.Image) -> Bitmap?,
     castColorArgb: Int,
     castVariantArgb: Int,
+    // 非空时用于放大窗：强制白底配色（亮底深字），避免夜间模式下白底上看不见字
+    forceLightBackground: Boolean = false,
+    // 非空时只绘制筛选命中的元素（放大窗只画可见的几行，避免每帧遍历整页）
+    elementFilter: ((ReaderElement) -> Boolean)? = null,
 ) {
     val native = drawContext.canvas.nativeCanvas
     val visibleDecorationCache = if (selectionPreviewStyle != null && activeSelection != null) {
@@ -2284,7 +2258,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
     }
     drawSelectionStylePreview(selectionPreviewStyle, previewBounds, beforeText = true)
     visibleDecorationCache.halfHighlights.forEach { it.draw(native) }
-    val foregroundOverrides = bookForegroundOverrides(data.paints.keys, solidBackground)
+    val effectiveBackground = if (forceLightBackground) Color.White else solidBackground
+    val foregroundOverrides = if (forceLightBackground) {
+        // 白底放大窗：夜间模式的浅色字在白底上看不见，统一换成深色
+        lightBackgroundOverrides(data.paints.keys)
+    } else {
+        bookForegroundOverrides(data.paints.keys, effectiveBackground)
+    }
     // 搜索命中和样式预览要按元素改颜色，这两段时间退回逐字绘制。
     val mergedTextRuns =
         if (previewing || page.searchStart != null) {
@@ -2292,7 +2272,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
         } else {
             data.textDrawRuns
         }
-    page.elements.forEach { e -> when (e) {
+    page.elements.forEach { e ->
+        if (elementFilter != null && !elementFilter(e)) return@forEach
+        when (e) {
         is ReaderElement.Text -> {
             val run = mergedTextRuns[e]
             if (run == null) {
@@ -3317,6 +3299,17 @@ private fun solidPageBackground(base: Color, overlay: Drawable?, overlayAlpha: F
     return color.copy(alpha = color.alpha * overlayAlpha.coerceIn(0f, 1f)).compositeOver(base)
 }
 
+
+/** 白底放大窗用：把亮色文字压暗，保证在纯白背景上可读。 */
+internal fun lightBackgroundOverrides(styles: Set<ReaderTextStyle>): Map<ReaderTextStyle, Int> = buildMap {
+    for (style in styles) {
+        val color = Color(style.colorArgb)
+        // 相对白底的对比度不足时改用深灰；原本就是深色的保持不动
+        val luminance = color.luminance()
+        if (luminance > 0.45f) put(style, 0xFF1F1F1F.toInt())
+    }
+}
+
 internal fun bookForegroundOverrides(styles: Set<ReaderTextStyle>, solidBackground: Color?): Map<ReaderTextStyle, Int> {
     val background = solidBackground?.takeIf { it.alpha == 1f } ?: return emptyMap()
     val backgroundLuminance = background.luminance()
@@ -4122,4 +4115,116 @@ private fun drawNumberedParagraphMarker(canvas: android.graphics.Canvas, marker:
     paint.color = marker.colorArgb
     paint.textSize = marker.textSizePx
     canvas.drawText(marker.label.orEmpty(), marker.bounds.right, marker.bounds.bottom, paint)
+}
+
+/**
+ * 文字选择放大窗（静读天下式）：
+ * - 自绘白底 + 真实页面数据重绘，排版与原文完全一致；
+ * - 采样点来自选区端点（selectionMagnifierSource），内容随拖动连续移动；
+ * - 窗口位置按手指位置避让：上方放不下就放下方，始终不被手指遮挡；
+ * - 只重绘自身画布，拖动时不会导致整页重组。
+ */
+@Composable
+private fun SelectionMagnifierWindow(
+    source: () -> Offset?,
+    finger: () -> Offset?,
+    page: ReaderPage,
+    pages: ReaderPageWindow,
+    transitionMode: ReaderTransitionMode,
+    scrollOffset: () -> Float,
+    selectionColor: Color,
+    textAccentColor: Color,
+    activeSelection: ReaderSelection?,
+    selectionPreviewStyle: TextProcessStyle?,
+    cachedImage: (ReaderElement.Image) -> Bitmap?,
+    redrawSignal: State<Long>,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val winW = with(density) { 300.dp.toPx() }
+    val winH = with(density) { 100.dp.toPx() }
+    val zoom = 2f
+
+    // 绘制数据缓存：同一页只构建一次（含合并绘制 run），拖动时不再逐帧重建
+    val dataCache = remember { ScrollPageDrawCache(4) }
+    remember(page) { dataCache.ensure(page) }
+
+    Canvas(modifier = modifier) {
+        redrawSignal.value
+        // 只在绘制期读取（拖动每帧变化），不触发整页重组
+        val cursor = source() ?: return@Canvas
+        if (cursor == Offset.Unspecified) return@Canvas
+        val fingerPos = finger()
+
+        // 采样点命中的页面（滚动模式可能跨页），把采样点转成该页局部坐标
+        val layout = if (transitionMode == ReaderTransitionMode.SCROLL) {
+            ReaderPageViewportLayout.scroll(pages, scrollOffset())
+        } else {
+            ReaderPageViewportLayout.paged(pages)
+        }
+        val placement = layout.pageAt(cursor.x, cursor.y)
+        val targetPage = placement?.page ?: page
+        val drawData = dataCache.ensure(targetPage)
+        val localY = placement?.localY(cursor.y) ?: cursor.y
+        val sampleX = cursor.x
+        val sampleY = localY
+
+        val selectedBounds: List<ReaderRect> = if (activeSelection == null) emptyList<ReaderRect>()
+        else drawData.textElements
+            .filter { activeSelection.contains(it, targetPage.id.chapterIndex) }
+            .map(ReaderElement.Text::bounds)
+            .mergeSelectionBounds()
+        // 放大映射到页面上的可见区域：只画落在这个纵向区间内的元素
+        val pageTop = sampleY - winH / (2f * zoom)
+        val pageBottom = sampleY + winH / (2f * zoom)
+        val elementFilter: (ReaderElement) -> Boolean = { e ->
+            e.bounds.bottom >= pageTop - 8f && e.bounds.top <= pageBottom + 8f
+        }
+
+        val winLeft: Float
+        val winTop: Float
+        if (fingerPos != null) {
+            winLeft = (fingerPos.x - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
+            // 手指上方放得下就放上方，否则放下方（避开手指）
+            val above = fingerPos.y - winH - 24f
+            winTop = if (above >= 0f) above else (fingerPos.y + 24f)
+                .coerceAtMost((size.height - winH).coerceAtLeast(0f))
+        } else {
+            winLeft = (sampleX - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
+            winTop = (sampleY - winH - 24f).coerceAtLeast(0f)
+        }
+
+        // 圆角白底
+        val rect = android.graphics.RectF(winLeft, winTop, winLeft + winW, winTop + winH)
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            val save = native.save()
+            val path = android.graphics.Path().apply {
+                addRoundRect(rect, 20f, 20f, android.graphics.Path.Direction.CW)
+            }
+            native.clipPath(path)
+            native.drawColor(android.graphics.Color.WHITE)
+            // 以采样点为中心放大绘制整页
+            native.translate(winLeft + winW / 2f - sampleX * zoom,
+                winTop + winH / 2f - sampleY * zoom)
+            native.scale(zoom, zoom)
+            // 白底配色：亮底深字
+            drawScrollPageContent(
+                page = targetPage,
+                data = drawData,
+                selection = selectionColor,
+                readAloud = textAccentColor,
+                activeSelection = activeSelection,
+                selectedBounds = selectedBounds,
+                selectionPreviewStyle = selectionPreviewStyle,
+                solidBackground = Color.White,
+                imageProvider = { cachedImage(it) },
+                castColorArgb = android.graphics.Color.BLACK,
+                castVariantArgb = android.graphics.Color.DKGRAY,
+                forceLightBackground = true,
+                elementFilter = elementFilter,
+            )
+            native.restoreToCount(save)
+        }
+    }
 }
