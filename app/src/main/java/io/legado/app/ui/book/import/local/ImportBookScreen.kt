@@ -231,6 +231,7 @@ fun ImportBookRouteScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
     var showFolderPicker by remember { mutableStateOf(false) }
     var showImportFileNameDialog by remember { mutableStateOf(false) }
     var pendingSingleAddBook by remember { mutableStateOf<ImportBook?>(null) }
@@ -300,6 +301,7 @@ fun ImportBookRouteScreen(
 
     ImportBookScreen(
         state = uiState,
+        importProgress = importProgress,
         onIntent = viewModel::dispatch,
         onBackClick = handleBack,
         showFolderPicker = showFolderPicker,
@@ -326,6 +328,7 @@ fun ImportBookRouteScreen(
 @Composable
 fun ImportBookScreen(
     state: ImportBookUiState,
+    importProgress: ImportProgress? = null,
     onIntent: (ImportBookIntent) -> Unit,
     onBackClick: () -> Unit,
     showFolderPicker: Boolean,
@@ -384,6 +387,25 @@ fun ImportBookScreen(
             },
             dismissText = stringResource(android.R.string.cancel),
             onDismiss = { onPendingSingleAddBookChange(null) }
+        )
+    }
+
+    importProgress?.let { progress ->
+        AppAlertDialog(
+            show = true,
+            onDismissRequest = {},
+            title = stringResource(R.string.add_to_bookshelf),
+            content = {
+                Column(Modifier.fillMaxWidth()) {
+                    AppText("正在导入书籍 ${progress.done}/${progress.total}")
+                    AppCircularProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        progress = progress.done.toFloat() / progress.total.coerceAtLeast(1),
+                    )
+                }
+            },
         )
     }
 
