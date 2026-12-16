@@ -3,6 +3,10 @@ package io.legado.app.ui.book.import.local
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +58,8 @@ import io.legado.app.R
 import io.legado.app.constant.AppConst
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.dialogs.selector
+import io.legado.app.lib.permission.Permissions
+import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.ActionItem
 import io.legado.app.ui.widget.components.AppPullToRefresh
@@ -71,12 +77,15 @@ import io.legado.app.ui.widget.components.menu.AppAction
 import io.legado.app.ui.widget.components.menu.AppActionGroup
 import kotlinx.collections.immutable.persistentListOf
 import io.legado.app.ui.widget.components.progressIndicator.AppCircularProgressIndicator
+import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarActionButton
 import io.legado.app.utils.ConvertUtils
 import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.toastOnUi
+import io.legado.app.ui.file.FileManageActivity
+import java.io.File
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -247,6 +256,36 @@ fun ImportBookRouteScreen(
     ) { uris ->
         viewModel.dispatch(ImportBookIntent.BookFilesPicked(uris))
     }
+    // 应用内选文件夹：一次“所有文件访问”授权后可以直接浏览任意目录，
+    // 不必每次换文件夹都弹系统 SAF 授权框。
+    val pickAppFolder = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val path = result.data?.getStringExtra(FileManageActivity.EXTRA_PICKED_FOLDER_PATH)
+        if (result.resultCode == android.app.Activity.RESULT_OK && !path.isNullOrBlank()) {
+            viewModel.dispatch(ImportBookIntent.AppFolderPicked(Uri.fromFile(File(path))))
+        }
+    }
+    val launchAppFolderPicker = {
+        val open = {
+            pickAppFolder.launch(
+                Intent(context, FileManageActivity::class.java).apply {
+                    putExtra(FileManageActivity.EXTRA_PICK_FOLDER, true)
+                }
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            !Environment.isExternalStorageManager()
+        ) {
+            PermissionsCompat.Builder()
+                .addPermissions(*Permissions.Group.STORAGE)
+                .rationale("需要“所有文件访问”权限，授权后可在应用内直接选择书籍文件夹")
+                .onGranted { open() }
+                .request()
+        } else {
+            open()
+        }
+    }
     val handleBack = {
         when {
             uiState.selectedIds.isNotEmpty() -> viewModel.dispatch(ImportBookIntent.ClearSelection)
@@ -312,6 +351,7 @@ fun ImportBookRouteScreen(
         onFileNameJsChange = { fileNameJs = it },
         pendingSingleAddBook = pendingSingleAddBook,
         onPendingSingleAddBookChange = { pendingSingleAddBook = it },
+        onSelectAppFolder = launchAppFolderPicker,
         onSelectBookFiles = {
             selectBookFiles.launch(
                 arrayOf(
@@ -340,6 +380,7 @@ fun ImportBookScreen(
     pendingSingleAddBook: ImportBook?,
     onPendingSingleAddBookChange: (ImportBook?) -> Unit,
     onSelectBookFiles: () -> Unit,
+    onSelectAppFolder: (() -> Unit)? = null,
 ) {
     BackHandler(enabled = !showFolderPicker && !showImportFileNameDialog) { onBackClick() }
 
@@ -350,6 +391,12 @@ fun ImportBookScreen(
         onSelectSysDir = {
             onShowFolderPickerChange(false)
             onIntent(ImportBookIntent.SelectFolderClick)
+        },
+        onSelectAppDir = onSelectAppFolder?.let { callback ->
+            {
+                onShowFolderPickerChange(false)
+                callback()
+            }
         }
     )
 
@@ -398,11 +445,12 @@ fun ImportBookScreen(
             content = {
                 Column(Modifier.fillMaxWidth()) {
                     AppText("正在导入书籍 ${progress.done}/${progress.total}")
-                    AppCircularProgressIndicator(
+                    AppLinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 12.dp),
-                        progress = progress.done.toFloat() / progress.total.coerceAtLeast(1),
+                        progress = (progress.done.toFloat() / progress.total.coerceAtLeast(1))
+                            .coerceIn(0f, 1f),
                     )
                 }
             },
