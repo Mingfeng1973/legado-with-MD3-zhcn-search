@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import android.net.Uri
 import android.os.Environment
+import com.google.gson.stream.JsonReader
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
@@ -13,6 +14,7 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
+import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookMarking
 import io.legado.app.data.entities.BookSeries
@@ -64,8 +66,10 @@ import io.legado.app.utils.ACache
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
+import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.fromJsonArray
+import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.isJsonArray
@@ -83,6 +87,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 import splitties.init.appCtx
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStreamReader
 import java.util.UUID
 
 /**
@@ -155,6 +160,12 @@ object Restore : KoinComponent {
         }
         onProgress(0, totalSteps)
         val aes = BackupAES()
+        // 封面先恢复到位：下一步恢复书架时会按 bookUrl 重新计算 coverUrl，
+        // 只要文件先落到 covers/ 下，所有本地书书架即刻显示封面，无需逐本打开解析。
+        restoreLocalCovers(path)
+        var bookUrlRemap: Map<String, String> = emptyMap()
+        var restoredLocalBookUrls: Set<String> = emptySet()
+        val hasChapterBackup = File(path, Backup.chaptersFileName).isFile
         fileToListT<Book>(path, "bookshelf.json")?.let {
             it.forEach { book ->
                 book.upType()
@@ -165,6 +176,26 @@ object Restore : KoinComponent {
                 ignoreLocalBook = BackupConfig.ignoreLocalBook,
                 locationStatus = ::localBookLocationStatus,
             )
+            bookUrlRemap = restorePlan.bookUrlRemap
+            restoredLocalBookUrls = restorePlan.booksToUpsert
+                .filter { book -> book.isLocal }
+                .mapTo(hashSetOf()) { book -> book.bookUrl }
+            if (hasChapterBackup) {
+                // 目录缓存恢复后，把校验戳对齐到本机文件时间，避免 isLocalModified()
+                // 把换机后文件时间变化误判为“文件更新过”而重新解析整本。
+                restorePlan.booksToUpsert
+                    .filter { book -> book.isLocal }
+                    .forEach { book ->
+                        LocalBook.getLastModified(book).getOrNull()?.let { modified ->
+                            if (modified > book.latestChapterTime) {
+                                book.latestChapterTime = modified
+                            }
+                        }
+                    }
+            }
+            // bookUrl 迁移后封面文件名（按 bookUrl MD5）也变了：把备份里的旧封面
+            // 复制一份到新 bookUrl 对应的路径。
+            restoreRelocatedCovers(path, bookUrlRemap)
             restorePlan.booksToUpsert
                 .filter { book -> book.isLocal }
                 .forEach { book -> book.coverUrl = LocalBook.getCoverPath(book) }
@@ -180,6 +211,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        restoreLocalBookChapters(path, bookUrlRemap, restoredLocalBookUrls)
         report()
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制
         if (BackupConfig.dbIsNotIgnored("bookmark")) {
@@ -199,7 +231,9 @@ object Restore : KoinComponent {
         report()
         if (BackupConfig.dbIsNotIgnored("bookGroup")) {
             fileToListT<BookGroup>(path, "bookGroup.json")?.let {
-                appDb.bookGroupDao.replaceAll(it)
+                appDb.bookGroupDao.replaceAll(remapCoverPaths(it) { group ->
+                    group.copy(cover = remapCoverPath(group.cover))
+                })
             }
         }
         report()
@@ -207,7 +241,9 @@ object Restore : KoinComponent {
         if (BackupConfig.dbIsNotIgnored("bookSeries")) {
             fileToListT<BookSeries>(path, "bookSeries.json")?.let { seriesList ->
                 // Gson 反序列化不走构造器，缺字段时 name 可能是 null，主键为空的行直接跳过
-                seriesList.filter { !it.name.isNullOrBlank() }
+                remapCoverPaths(
+                    seriesList.filter { !it.name.isNullOrBlank() }
+                ) { series -> series.copy(cover = remapCoverPath(series.cover)) }
                     .forEach { appDb.bookSeriesDao.upsert(it) }
             }
         }
@@ -563,6 +599,115 @@ object Restore : KoinComponent {
             staging.deleteRecursively()
         }
     }
+
+    /**
+     * 恢复备份里的 covers/ 到当前应用的 externalFiles/covers。
+     * 逐文件替换，覆盖同名封面；旧备份没有该目录时保持现有封面不动。
+     */
+    private suspend fun restoreLocalCovers(path: String) = withContext(IO) {
+        val source = File(path, Backup.coversDirName)
+        if (!source.isDirectory) return@withContext
+        runCatching {
+            val target = File(appCtx.externalFiles, Backup.coversDirName).apply { mkdirs() }
+            source.listFiles()?.filter { it.isFile }?.forEach { file ->
+                runCatching {
+                    file.copyTo(File(target, file.name), overwrite = true)
+                }.onFailure { error ->
+                    AppLog.put("恢复封面失败：${file.name}\n${error.localizedMessage}", error)
+                }
+            }
+        }.onFailure { error ->
+            AppLog.put("恢复封面目录失败\n${error.localizedMessage}", error)
+        }
+    }
+
+    private suspend fun restoreRelocatedCovers(path: String, remap: Map<String, String>) = withContext(IO) {
+        if (remap.isEmpty()) return@withContext
+        runCatching {
+            val target = File(appCtx.externalFiles, Backup.coversDirName).apply { mkdirs() }
+            remap.forEach { (oldUrl, newUrl) ->
+                if (oldUrl == newUrl) return@forEach
+                val source = File(
+                    File(path, Backup.coversDirName),
+                    "${MD5Utils.md5Encode16(oldUrl)}.jpg"
+                )
+                if (source.isFile) {
+                    runCatching {
+                        source.copyTo(
+                            File(target, "${MD5Utils.md5Encode16(newUrl)}.jpg"),
+                            overwrite = true
+                        )
+                    }
+                }
+            }
+        }.onFailure { error ->
+            AppLog.put("迁移封面出错\n${error.localizedMessage}", error)
+        }
+    }
+
+    /**
+     * 恢复本地书章节目录缓存（chapters.json，流式读取控制内存）。
+     * 只接收本次恢复到的本地书，并按 [remap] 把旧 bookUrl 改写到目标 bookUrl。
+     */
+    private suspend fun restoreLocalBookChapters(
+        path: String,
+        remap: Map<String, String>,
+        localBookUrls: Set<String>,
+    ) = withContext(IO) {
+        val file = File(path, Backup.chaptersFileName)
+        if (!file.isFile || localBookUrls.isEmpty()) return@withContext
+        runCatching {
+            val cleared = hashSetOf<String>()
+            val batch = ArrayList<BookChapter>(512)
+            fun flush() {
+                if (batch.isEmpty()) return
+                appDb.bookChapterDao.insert(*batch.toTypedArray())
+                batch.clear()
+            }
+            file.inputStream().buffered().use { input ->
+                val reader = JsonReader(InputStreamReader(input, Charsets.UTF_8))
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    val chapter = GSON.fromJson(reader, BookChapter::class.java) ?: continue
+                    val targetUrl = remap[chapter.bookUrl] ?: chapter.bookUrl
+                    if (targetUrl !in localBookUrls) continue
+                    if (cleared.add(targetUrl)) {
+                        flush()
+                        appDb.bookChapterDao.delByBook(targetUrl)
+                    }
+                    chapter.bookUrl = targetUrl
+                    batch.add(chapter)
+                    if (batch.size >= 512) flush()
+                }
+                flush()
+                reader.endArray()
+                reader.close()
+            }
+        }.onFailure { error ->
+            AppLog.put("恢复本地书目录缓存出错\n${error.localizedMessage}", error)
+        }
+    }
+
+    /**
+     * 分组/系列封面字段保存的是绝对路径（externalFiles/covers/…）。
+     * 换机或清数据后路径前缀变化，统一改指当前应用的 covers 目录。
+     */
+    private fun remapCoverPath(cover: String?): String? {
+        if (cover.isNullOrBlank()) return cover
+        val currentDir = File(appCtx.externalFiles, Backup.coversDirName)
+        val oldDir = File(cover).parentFile?.takeIf { it.name == Backup.coversDirName }
+        // 已指向当前目录时原样返回
+        if (oldDir != null && oldDir.absolutePath == currentDir.absolutePath) return cover
+        val normalized = cover.replace('\\', '/')
+        val coverSegment = "/${Backup.coversDirName}/"
+        val fileName = normalized.substringAfterLast(coverSegment, missingDelimiterValue = "")
+            .takeIf { it.isNotBlank() && !it.contains('/') }
+            ?: return cover
+        return File(currentDir, fileName).absolutePath
+    }
+
+    private inline fun <T> remapCoverPaths(list: List<T>, transform: (T) -> T): List<T> =
+        list.map(transform)
 
     /**
      * 旧版备份（`bubblePackages.zip`）的恢复：解压到 rootDir 下的隐藏暂存目录（同分区才能走原子
