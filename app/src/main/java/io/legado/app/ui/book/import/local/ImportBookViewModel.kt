@@ -86,6 +86,8 @@ sealed interface ImportBookIntent {
     data object SelectFolderClick : ImportBookIntent
     data class FolderPicked(val uri: Uri?, val target: ImportFolderPickTarget) : ImportBookIntent
     data class BookFilesPicked(val uris: List<Uri>) : ImportBookIntent
+    /** 应用内文件管理器选中的真实路径目录（配合“所有文件访问”权限使用）。 */
+    data class AppFolderPicked(val uri: Uri) : ImportBookIntent
     data class SearchToggle(val enabled: Boolean) : ImportBookIntent
     data class SearchQueryChange(val query: String) : ImportBookIntent
     data class SortChange(val sort: Int) : ImportBookIntent
@@ -167,6 +169,7 @@ class ImportBookViewModel(
             }
 
             is ImportBookIntent.FolderPicked -> onFolderPicked(intent.uri, intent.target)
+            is ImportBookIntent.AppFolderPicked -> onFolderPicked(intent.uri, ImportFolderPickTarget.IMPORT_FOLDER)
             is ImportBookIntent.BookFilesPicked -> importPickedBookFiles(intent.uris)
             is ImportBookIntent.SearchToggle -> setSearchMode(intent.enabled)
             is ImportBookIntent.SearchQueryChange -> setSearchKey(intent.query)
