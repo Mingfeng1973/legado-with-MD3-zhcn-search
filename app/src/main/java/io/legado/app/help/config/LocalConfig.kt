@@ -176,4 +176,14 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
             putBoolean("deleteBookOriginal", value)
         }
 
+    /**
+     * 已在本机（首次启动/升级后首次打开）统一申请过存储访问权限。
+     * 授权与具体 SAF 目录无关，一次即可覆盖所有本地书。
+     */
+    var storagePermissionAsked: Boolean
+        get() = getBoolean("storagePermissionAsked")
+        set(value) {
+            putBoolean("storagePermissionAsked", value)
+        }
+
 }
