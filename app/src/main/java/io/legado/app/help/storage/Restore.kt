@@ -664,11 +664,13 @@ object Restore : KoinComponent {
                 appDb.bookChapterDao.insert(*batch.toTypedArray())
                 batch.clear()
             }
-            file.inputStream().buffered().use { input ->
+            val input = file.inputStream().buffered()
+            try {
                 val reader = JsonReader(InputStreamReader(input, Charsets.UTF_8))
                 reader.beginArray()
                 while (reader.hasNext()) {
-                    val chapter = GSON.fromJson(reader, BookChapter::class.java) ?: continue
+                    val chapter: BookChapter? = GSON.fromJson<BookChapter>(reader, BookChapter::class.java)
+                    if (chapter == null) continue
                     val targetUrl = remap[chapter.bookUrl] ?: chapter.bookUrl
                     if (targetUrl !in localBookUrls) continue
                     if (cleared.add(targetUrl)) {
@@ -682,6 +684,8 @@ object Restore : KoinComponent {
                 flush()
                 reader.endArray()
                 reader.close()
+            } finally {
+                input.close()
             }
         }.onFailure { error ->
             AppLog.put("恢复本地书目录缓存出错\n${error.localizedMessage}", error)
