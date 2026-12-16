@@ -263,6 +263,7 @@ internal fun Preferences.toBackupSettings(): BackupSettings = BackupSettings(
     syncBookProgressPlus = compatDsBoolean(PreferKey.syncBookProgressPlus) ?: false,
     autoCheckNewBackup = compatDsBoolean(PreferKey.autoCheckNewBackup) ?: true,
     onlyLatestBackup = compatDsBoolean(PreferKey.onlyLatestBackup) ?: true,
+    backupCovers = compatDsBoolean(PreferKey.backupCovers) ?: true,
     backupSyncMode = compatDsString(PreferKey.backupSyncMode) ?: "both",
     backupPath = compatDsString(PreferKey.backupPath),
 )
@@ -277,6 +278,7 @@ internal fun BackupSettings.toPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.syncBookProgressPlus to syncBookProgressPlus,
     PreferKey.autoCheckNewBackup to autoCheckNewBackup,
     PreferKey.onlyLatestBackup to onlyLatestBackup,
+    PreferKey.backupCovers to backupCovers,
     PreferKey.backupSyncMode to backupSyncMode,
     PreferKey.backupPath to backupPath,
 )
