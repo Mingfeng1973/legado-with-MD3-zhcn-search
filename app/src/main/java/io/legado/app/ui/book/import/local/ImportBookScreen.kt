@@ -266,7 +266,7 @@ fun ImportBookRouteScreen(
             viewModel.dispatch(ImportBookIntent.AppFolderPicked(Uri.fromFile(File(path))))
         }
     }
-    val launchAppFolderPicker = {
+    val launchAppFolderPicker: () -> Unit = {
         val open = {
             pickAppFolder.launch(
                 Intent(context, FileManageActivity::class.java).apply {
