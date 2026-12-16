@@ -2,12 +2,14 @@ package io.legado.app.help.storage
 
 import android.content.Context
 import android.net.Uri
+import com.google.gson.stream.JsonWriter
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.data.appDb
+import io.legado.app.data.entities.BookChapter
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.exception.NoStackTraceException
@@ -42,6 +44,7 @@ import splitties.init.appCtx
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -68,12 +71,19 @@ object Backup {
     /** 段评气泡包在备份里的目录名：整棵 `bubblePackages/` 树跟着备份走（与 Legado-Arc 对齐）。 */
     const val bubblePackagesDirName = "bubblePackages"
 
+    /** 本地书/分组/系列封面的目录名：封面文件本身随备份走，恢复后书架不必逐本解析重生成。 */
+    const val coversDirName = "covers"
+
     /** 旧版备份把全部气泡包打成一个 zip；仅用于恢复旧备份。 */
     const val legacyBubblePackagesFileName = "bubblePackages.zip"
+
+    /** 本地书章节目录缓存：恢复后首开直接有目录，不必逐本重新解析 EPUB/MOBI/PDF。 */
+    const val chaptersFileName = "chapters.json"
 
     private val backupFileNames by lazy {
         arrayOf(
             "bookshelf.json",
+            chaptersFileName,
             "bookmark.json",
             "bookMarking.json",
             "bookGroup.json",
@@ -362,10 +372,15 @@ object Backup {
         currentCoroutineContext().ensureActive()
         report()
         backupBubblePackages(backupPath)
+        backupLocalCovers(backupPath)
+        backupLocalBookChapters(backupPath)
         val zipFileName = getNowZipFileName()
         val paths = (
             backupFileNames.map { File(backupPath, it) } +
-                listOfNotNull(File(backupPath, bubblePackagesDirName).takeIf { it.isDirectory })
+                listOfNotNull(
+                    File(backupPath, bubblePackagesDirName).takeIf { it.isDirectory },
+                    File(backupPath, coversDirName).takeIf { it.isDirectory },
+                )
             )
             .filter { it.isFile || it.isDirectory }
             .map(File::getAbsolutePath)
@@ -436,6 +451,57 @@ object Backup {
             }
         }.onFailure { error ->
             AppLog.put("备份段评气泡出错\n${error.localizedMessage}", error)
+            FileUtils.delete(target)
+        }
+    }
+
+    /**
+     * 只备份本地书的章节目录缓存。
+     * 换机/恢复后本地书原文不变，有目录缓存打开即可直接显示，不必逐本重新解析电子书目录。
+     */
+    private suspend fun backupLocalBookChapters(backupPath: String) = withContext(IO) {
+        runCatching {
+            val localUrls = appDb.bookDao.all
+                .filter { it.isLocal && !BackupConfig.backupIgnoreLocalBook }
+                .map { it.bookUrl }
+            if (localUrls.isEmpty()) return@runCatching
+            val file = File(backupPath, chaptersFileName)
+            file.outputStream().buffered().use { out ->
+                val writer = JsonWriter(OutputStreamWriter(out, "UTF-8"))
+                writer.beginArray()
+                localUrls.chunked(500).forEach { chunk ->
+                    currentCoroutineContext().ensureActive()
+                    appDb.bookChapterDao.getChapterList(chunk).forEach { chapter ->
+                        GSON.toJson(chapter, BookChapter::class.java, writer)
+                    }
+                }
+                writer.endArray()
+                writer.close()
+            }
+        }.onFailure { error ->
+            AppLog.put("备份本地书目录缓存出错\n${error.localizedMessage}", error)
+            FileUtils.delete(File(backupPath, chaptersFileName))
+        }
+    }
+
+    /**
+     * 本地书/分组/系列封面都在 externalFiles/covers，随备份整目录带走。
+     * 只拷有内容的目录；过大或复制失败只记日志，不让备份失败。
+     */
+    private suspend fun backupLocalCovers(backupPath: String) = withContext(IO) {
+        val source = File(appCtx.externalFiles, coversDirName)
+        val target = File(backupPath, coversDirName)
+        runCatching {
+            FileUtils.delete(target)
+            if (!source.isDirectory) return@runCatching
+            val files = source.listFiles()?.filter { it.isFile } ?: return@runCatching
+            if (files.isEmpty()) return@runCatching
+            target.mkdirs()
+            files.forEach { file ->
+                file.copyTo(File(target, file.name), overwrite = true)
+            }
+        }.onFailure { error ->
+            AppLog.put("备份封面出错\n${error.localizedMessage}", error)
             FileUtils.delete(target)
         }
     }
