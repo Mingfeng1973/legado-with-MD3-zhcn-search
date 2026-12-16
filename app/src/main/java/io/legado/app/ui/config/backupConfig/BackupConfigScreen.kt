@@ -261,6 +261,16 @@ fun BackupConfigScreen(
                             },
                         )
                     }
+                    SearchableSetting("backup.backup_covers") {
+                        SwitchSettingItem(
+                            title = stringResource(R.string.backup_covers),
+                            description = stringResource(R.string.backup_covers_summary),
+                            checked = settings.backupCovers,
+                            onCheckedChange = {
+                                onIntent(BackupConfigIntent.SetBackupCovers(it))
+                            },
+                        )
+                    }
                     SearchableSetting("backup.backup") {
                         ClickableSettingItem(
                             title = stringResource(R.string.backup),
