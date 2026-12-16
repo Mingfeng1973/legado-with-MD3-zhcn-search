@@ -95,7 +95,11 @@ object Restore : KoinComponent {
     // 恢复时须归一化，否则同一本书会因 deviceId 不同而显示为两条记录。
     private const val LOCAL_READ_RECORD_DEVICE_ID = ""
 
-    suspend fun restore(context: Context, uri: Uri) {
+    suspend fun restore(
+        context: Context,
+        uri: Uri,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
         BackupRestoreLock.withLock {
             LogUtils.d(TAG, "开始恢复备份 uri:$uri")
             val unzipResult = kotlin.runCatching {
@@ -112,7 +116,7 @@ object Restore : KoinComponent {
             }
             if (unzipResult.isSuccess) {
                 kotlin.runCatching {
-                    restoreUnzipped(Backup.backupPath)
+                    restoreUnzipped(Backup.backupPath, onProgress)
                     LocalConfig.lastBackup = System.currentTimeMillis()
                 }.onFailure {
                     appCtx.toastOnUi("恢复备份出错\n${it.localizedMessage}")
@@ -122,17 +126,34 @@ object Restore : KoinComponent {
         }
     }
 
-    suspend fun restoreLocked(path: String) {
+    suspend fun restoreLocked(
+        path: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
         BackupRestoreLock.withLock {
-            restoreUnzipped(path)
+            restoreUnzipped(path, onProgress)
         }
     }
 
-    internal suspend fun restoreUnzipped(path: String) {
-        restore(path)
+    internal suspend fun restoreUnzipped(
+        path: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
+        restore(path, onProgress)
     }
 
-    private suspend fun restore(path: String) {
+    private suspend fun restore(
+        path: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
+        // 进度按恢复阶段推进（每处理完一个备份文件/配置段算一步）
+        var doneSteps = 0
+        val totalSteps = 24
+        fun report() {
+            doneSteps += 1
+            if (doneSteps <= totalSteps) onProgress(doneSteps, totalSteps)
+        }
+        onProgress(0, totalSteps)
         val aes = BackupAES()
         fileToListT<Book>(path, "bookshelf.json")?.let {
             it.forEach { book ->
@@ -159,6 +180,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         // 书签与划线/想法笔记（book_marks）视为一体，统一受既有 bookmark 忽略项控制
         if (BackupConfig.dbIsNotIgnored("bookmark")) {
             fileToListT<Bookmark>(path, "bookmark.json")?.let {
@@ -174,11 +196,13 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("bookGroup")) {
             fileToListT<BookGroup>(path, "bookGroup.json")?.let {
                 appDb.bookGroupDao.replaceAll(it)
             }
         }
+        report()
         // 系列独立封面：旧备份里没有这个文件，取不到时保持现有封面不动
         if (BackupConfig.dbIsNotIgnored("bookSeries")) {
             fileToListT<BookSeries>(path, "bookSeries.json")?.let { seriesList ->
@@ -187,6 +211,7 @@ object Restore : KoinComponent {
                     .forEach { appDb.bookSeriesDao.upsert(it) }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("bookSource")) {
             fileToListT<BookSource>(path, "bookSource.json")?.let {
                 try {
@@ -201,6 +226,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("rssSource")) {
             fileToListT<RssSource>(path, "rssSources.json")?.let {
                 try {
@@ -209,6 +235,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("rssStar")) {
             fileToListT<RssStar>(path, "rssStar.json")?.let {
                 try {
@@ -217,6 +244,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("replaceRule")) {
             fileToListT<ReplaceRule>(path, "replaceRule.json")?.let {
                 try {
@@ -227,6 +255,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("searchHistory")) {
             fileToListT<SearchKeyword>(path, "searchHistory.json")?.let {
                 try {
@@ -235,6 +264,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("sourceSub")) {
             fileToListT<RuleSub>(path, "sourceSub.json")?.let {
                 try {
@@ -243,6 +273,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("txtTocRule")) {
             fileToListT<TxtTocRule>(path, "txtTocRule.json")?.let {
                 try {
@@ -251,11 +282,13 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("httpTTS")) {
             fileToListT<HttpTTS>(path, "httpTTS.json")?.let {
                 restoreHttpTtsCatalogs(path, "httpTTS.json", it)
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("dictRule")) {
             fileToListT<DictRule>(path, "dictRule.json")?.let {
                 try {
@@ -264,6 +297,7 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("keyboardAssists")) {
             fileToListT<KeyboardAssist>(path, "keyboardAssists.json")?.let {
                 try {
@@ -272,41 +306,104 @@ object Restore : KoinComponent {
                 }
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("homepageModules")) {
             fileToListT<HomepageModule>(path, "homepageModules.json")?.let {
                 appDb.homepageModuleDao.replaceAll(it)
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("homepageCustomSets")) {
             fileToListT<HomepageCustomSet>(path, "homepageCustomSets.json")?.let {
                 appDb.homepageCustomSetDao.replaceAll(it)
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("highlightRule")) {
             fileToListT<HighlightRule>(path, "highlightRule.json")?.let {
                 appDb.highlightRuleDao.replaceAll(it)
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("highlightTagRule")) {
             fileToListT<HighlightTagRule>(path, "highlightTagRule.json")?.let {
                 appDb.highlightTagRuleDao.replaceAll(it)
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("tagGroupRule")) {
             fileToListT<TagGroupRule>(path, "tagGroupRule.json")?.let {
                 appDb.tagGroupRuleDao.replaceAll(it)
             }
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("readRecord")) {
+            // 逐条 restoreReadRecord* 的原实现每条都要 SELECT 一次；会话表没有图书索引，
+            // 每条 SELECT 都会全表扫描，大书架恢复会被这一步拖成 N×全表。
+            // 改为先把现有记录一次性读进内存，内存里合并后再批量写入。
+            val backupRecords = fileToListT<ReadRecord>(path, "readRecord.json")
+            val backupDetails = fileToListT<ReadRecordDetail>(path, "readRecordDetail.json")
+            val backupSessions = fileToListT<ReadRecordSession>(path, "readRecordSession.json")
             appDb.withTransaction {
-                fileToListT<ReadRecord>(path, "readRecord.json")?.forEach { readRecord ->
-                    try { restoreReadRecord(readRecord) } catch (_: SQLiteConstraintException) { }
+                val recordCache = appDb.readRecordDao.all.associateBy {
+                    Triple(it.deviceId, it.bookName, it.bookAuthor)
                 }
-                fileToListT<ReadRecordDetail>(path, "readRecordDetail.json")?.forEach { detail ->
-                    try { restoreReadRecordDetail(detail) } catch (_: SQLiteConstraintException) { }
+                val recordWrites = linkedMapOf<Triple<String, String, String>, ReadRecord>()
+                backupRecords?.forEach { readRecord ->
+                    val local = readRecord.copy(
+                        deviceId = LOCAL_READ_RECORD_DEVICE_ID,
+                        bookName = ReadRecordIdentity.bookName(readRecord.bookName),
+                        bookAuthor = ReadRecordIdentity.author(readRecord.bookAuthor)
+                    )
+                    val key = Triple(local.deviceId, local.bookName, local.bookAuthor)
+                    val existing = recordWrites[key] ?: recordCache[key]
+                    recordWrites[key] = existing?.copy(
+                        readTime = maxOf(existing.readTime, local.readTime),
+                        lastRead = maxOf(existing.lastRead, local.lastRead)
+                    ) ?: local
                 }
-                fileToListT<ReadRecordSession>(path, "readRecordSession.json")?.forEach { session ->
-                    try { restoreReadRecordSession(session) } catch (_: SQLiteConstraintException) { }
+                recordWrites.values.forEach { appDb.readRecordDao.insert(it) }
+
+                val detailCache = appDb.readRecordDao.allDetail.associateBy {
+                    listOf(it.deviceId, it.bookName, it.bookAuthor, it.date)
+                }
+                val detailWrites = linkedMapOf<List<String>, ReadRecordDetail>()
+                backupDetails?.forEach { detail ->
+                    val local = detail.copy(
+                        deviceId = LOCAL_READ_RECORD_DEVICE_ID,
+                        bookName = ReadRecordIdentity.bookName(detail.bookName),
+                        bookAuthor = ReadRecordIdentity.author(detail.bookAuthor)
+                    )
+                    val key = listOf(local.deviceId, local.bookName, local.bookAuthor, local.date)
+                    val existing = detailWrites[key] ?: detailCache[key]
+                    detailWrites[key] = existing?.copy(
+                        readTime = maxOf(existing.readTime, local.readTime),
+                        readWords = maxOf(existing.readWords, local.readWords),
+                        firstReadTime = minPositive(existing.firstReadTime, local.firstReadTime),
+                        lastReadTime = maxOf(existing.lastReadTime, local.lastReadTime)
+                    ) ?: local
+                }
+                detailWrites.values.forEach { appDb.readRecordDao.insertDetail(it) }
+
+                val sessionIds = appDb.readRecordDao.allSession.mapTo(hashSetOf()) {
+                    listOf(
+                        it.deviceId, it.bookName, it.bookAuthor, it.bookUrl,
+                        it.startTime.toString(), it.endTime.toString(), it.words.toString()
+                    )
+                }
+                backupSessions?.forEach { session ->
+                    val local = session.copy(
+                        deviceId = LOCAL_READ_RECORD_DEVICE_ID,
+                        bookName = ReadRecordIdentity.bookName(session.bookName),
+                        bookAuthor = ReadRecordIdentity.author(session.bookAuthor)
+                    )
+                    val key = listOf(
+                        local.deviceId, local.bookName, local.bookAuthor, local.bookUrl,
+                        local.startTime.toString(), local.endTime.toString(), local.words.toString()
+                    )
+                    if (sessionIds.add(key)) {
+                        appDb.readRecordDao.insertSession(local)
+                    }
                 }
             }
             reconcileReadRecordAliases()
@@ -314,6 +411,7 @@ object Restore : KoinComponent {
             // 避免同一备份重复导入导致阅读时长翻倍。
             get<ReadRecordRepository>().reconcileRestoredReadRecordTotals()
         }
+        report()
         if (BackupConfig.dbIsNotIgnored("server")) {
             File(path, "servers.json").takeIf {
                 it.exists()
@@ -332,6 +430,7 @@ object Restore : KoinComponent {
                 AppLog.put("恢复服务器配置出错\n${it.localizedMessage}", it)
             }
         }
+        report()
         File(path, DirectLinkUpload.ruleFileName).takeIf {
             it.exists()
         }?.runCatching {
@@ -340,6 +439,7 @@ object Restore : KoinComponent {
         }?.onFailure {
             AppLog.put("恢复直链上传出错\n${it.localizedMessage}", it)
         }
+        report()
         //恢复主题配置
         if (!BackupConfig.ignoreThemeConfig) {
             File(path, ThemeConfigStore.configFileName).takeIf {
@@ -351,6 +451,7 @@ object Restore : KoinComponent {
                 AppLog.put("恢复主题出错\n${it.localizedMessage}", it)
             }
         }
+        report()
         File(path, BookCover.configFileName).takeIf {
             it.exists() && !BackupConfig.ignoreCoverConfig
         }?.runCatching {
@@ -394,6 +495,7 @@ object Restore : KoinComponent {
         }
 
         // 恢复配置文件 (手动解析 XML，替代反射逻辑)
+        report()
         val configFile = File(path, "config.xml")
         if (configFile.exists()) {
             try {
@@ -512,77 +614,15 @@ object Restore : KoinComponent {
         }
     }
 
-    /** 导入汇总记录时统一到本地分区，取已有与导入两者中的较大时长，保证重复导入幂等。 */
-    private suspend fun restoreReadRecord(readRecord: ReadRecord) {
-        val localRecord = readRecord.copy(
-            deviceId = LOCAL_READ_RECORD_DEVICE_ID,
-            bookName = ReadRecordIdentity.bookName(readRecord.bookName),
-            bookAuthor = ReadRecordIdentity.author(readRecord.bookAuthor)
-        )
-        val existing = appDb.readRecordDao.getReadRecord(
-            localRecord.deviceId,
-            localRecord.bookName,
-            localRecord.bookAuthor
-        )
-        appDb.readRecordDao.insert(
-            existing?.copy(
-                readTime = maxOf(existing.readTime, localRecord.readTime),
-                lastRead = maxOf(existing.lastRead, localRecord.lastRead)
-            ) ?: localRecord
-        )
-    }
-
-    /** 导入每日详情时统一到本地分区，取已有与导入两者中的较大统计值，保证重复导入幂等。 */
-    private suspend fun restoreReadRecordDetail(detail: ReadRecordDetail) {
-        val localDetail = detail.copy(
-            deviceId = LOCAL_READ_RECORD_DEVICE_ID,
-            bookName = ReadRecordIdentity.bookName(detail.bookName),
-            bookAuthor = ReadRecordIdentity.author(detail.bookAuthor)
-        )
-        val existing = appDb.readRecordDao.getDetail(
-            localDetail.deviceId,
-            localDetail.bookName,
-            localDetail.bookAuthor,
-            localDetail.date
-        )
-        appDb.readRecordDao.insertDetail(
-            existing?.copy(
-                readTime = maxOf(existing.readTime, localDetail.readTime),
-                readWords = maxOf(existing.readWords, localDetail.readWords),
-                firstReadTime = minPositive(existing.firstReadTime, localDetail.firstReadTime),
-                lastReadTime = maxOf(existing.lastReadTime, localDetail.lastReadTime)
-            ) ?: localDetail
-        )
-    }
-
-    /** 导入会话时统一到本地分区，并按完整会话身份跳过已有副本。 */
-    private suspend fun restoreReadRecordSession(session: ReadRecordSession) {
-        val localSession = session.copy(
-            deviceId = LOCAL_READ_RECORD_DEVICE_ID,
-            bookName = ReadRecordIdentity.bookName(session.bookName),
-            bookAuthor = ReadRecordIdentity.author(session.bookAuthor)
-        )
-        val existing = appDb.readRecordDao.getSession(
-            localSession.deviceId,
-            localSession.bookName,
-            localSession.bookAuthor,
-            localSession.bookUrl,
-            localSession.startTime,
-            localSession.endTime,
-            localSession.words
-        )
-        if (existing == null) {
-            appDb.readRecordDao.insertSession(localSession)
-        }
-    }
-
     /** 导入完成后，将能唯一匹配书架作者的旧空作者记录迁移到规范作者。 */
     private suspend fun reconcileReadRecordAliases() {
         val repository = get<ReadRecordRepository>()
-        appDb.readRecordDao.all
-            .filter { it.bookAuthor.isBlank() }
-            .forEach { source ->
-                val authors = appDb.bookDao.findByName(source.bookName)
+        val records = appDb.readRecordDao.all.filter { it.bookAuthor.isBlank() }
+        if (records.isEmpty()) return
+        val names = records.mapTo(hashSetOf()) { it.bookName }.toTypedArray()
+        val booksByName = appDb.bookDao.findByName(*names).groupBy { it.name }
+        records.forEach { source ->
+                val authors = booksByName[source.bookName].orEmpty()
                     .asSequence()
                     .map { it.author.trim() }
                     .filter { it.isNotBlank() }
