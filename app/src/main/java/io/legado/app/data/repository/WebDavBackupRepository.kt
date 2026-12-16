@@ -25,9 +25,9 @@ class WebDavBackupRepository : WebDavBackupGateway {
         }
     }
 
-    override suspend fun backup() {
+    override suspend fun backup(onProgress: (done: Int, total: Int) -> Unit) {
         withContext(IO) {
-            Backup.backupLocked(appCtx, path = null, mode = "webdav")
+            Backup.backupLocked(appCtx, path = null, mode = "webdav", onProgress = onProgress)
         }
     }
 
@@ -48,9 +48,9 @@ class WebDavBackupRepository : WebDavBackupGateway {
         }
     }
 
-    override suspend fun restore(name: String) {
+    override suspend fun restore(name: String, onProgress: (done: Int, total: Int) -> Unit) {
         withContext(IO) {
-            AppWebDav.restoreWebDav(name)
+            AppWebDav.restoreWebDav(name, onProgress)
         }
     }
 }
