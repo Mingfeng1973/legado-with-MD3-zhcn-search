@@ -59,6 +59,8 @@ class BackupConfigViewModel(
                 update { it.copy(autoCheckNewBackup = intent.value) }
             is BackupConfigIntent.SetOnlyLatestBackup ->
                 update { it.copy(onlyLatestBackup = intent.value) }
+            is BackupConfigIntent.SetBackupCovers ->
+                update { it.copy(backupCovers = intent.value) }
             is BackupConfigIntent.SetBackupSyncMode ->
                 update { it.copy(backupSyncMode = intent.value) }
             is BackupConfigIntent.OpenSheet -> _uiState.update { it.copy(activeSheet = intent.sheet) }
@@ -263,7 +265,10 @@ class BackupConfigViewModel(
     private fun requestBackup(mode: String, selectedPath: String? = null) {
         _uiState.update { it.copy(activeSheet = null) }
         val path = selectedPath ?: _uiState.value.settings.backupPath.orEmpty()
-        if (path.isEmpty() && mode != "webdav") return
+        if (path.isEmpty() && mode != "webdav") {
+            _effects.tryEmit(BackupConfigEffect.ShowMessage(R.string.backup_path_not_set))
+            return
+        }
         if (path.isNotEmpty() && !path.isContentScheme()) {
             _effects.tryEmit(BackupConfigEffect.RequestStoragePermission(path, mode))
         } else {
