@@ -156,6 +156,7 @@ import io.legado.app.ui.widget.components.menu.AppAction
 import io.legado.app.ui.widget.components.menu.AppActionGroup
 import io.legado.app.ui.widget.components.menu.AppActionMenu
 import io.legado.app.ui.widget.components.progressIndicator.AppContainedLoadingIndicator
+import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import io.legado.app.ui.widget.components.settingItem.TinySwitchSettingItem
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
@@ -834,6 +835,7 @@ internal fun HomeDashboardContent(
                 isLoading = state.isBackupLoading,
                 isLoadError = state.isBackupLoadError,
                 isActionRunning = state.isBackupActionRunning,
+                progress = state.backupProgress,
                 onBackup = { onIntent(HomeIntent.BackupClick) },
                 onRestore = { onIntent(HomeIntent.RestoreClick) },
                 onOpenSettings = { onIntent(HomeIntent.BackupSettingsClick) },
@@ -1609,6 +1611,7 @@ private fun WebDavBackupCard(
     isLoading: Boolean,
     isLoadError: Boolean,
     isActionRunning: Boolean,
+    progress: HomeBackupProgress? = null,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1666,6 +1669,20 @@ private fun WebDavBackupCard(
                 if (isLoading || isActionRunning) {
                     AppContainedLoadingIndicator(
                         modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            if (progress != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AppText(
+                        text = "${progress.title} ${progress.done}/${progress.total}",
+                        style = LegadoTheme.typography.bodySmall,
+                    )
+                    AppLinearProgressIndicator(
+                        progress = (progress.done.toFloat() / progress.total.coerceAtLeast(1))
+                            .coerceIn(0f, 1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
