@@ -214,14 +214,22 @@ object AppWebDav {
     }
 
     @Throws(WebDavException::class)
-    suspend fun restoreWebDav(name: String) {
+    suspend fun restoreWebDav(
+        name: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
         authorization?.let {
             val webDav = WebDav(rootWebDavUrl + name, it)
             BackupRestoreLock.withLock {
+                // 下载/解压各占一步，之后接恢复自身的阶段（同刻度：+2 步）
+                onProgress(1, 26)
                 webDav.downloadTo(Backup.zipFilePath, true)
                 FileUtils.delete(Backup.backupPath)
+                onProgress(2, 26)
                 ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
-                Restore.restoreUnzipped(Backup.backupPath)
+                Restore.restoreUnzipped(Backup.backupPath) { done, total ->
+                    onProgress(done + 2, total + 2)
+                }
                 LocalConfig.lastBackup = System.currentTimeMillis()
             }
         }
