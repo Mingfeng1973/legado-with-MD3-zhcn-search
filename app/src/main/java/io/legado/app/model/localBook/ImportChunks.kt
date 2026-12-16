@@ -15,7 +15,10 @@ internal fun <T> importInChunks(
     importOne: (T) -> Unit,
     runChunkInTransaction: (() -> Unit) -> Unit,
     onImportError: (item: T, error: Throwable) -> Unit,
+    onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ) {
+    val total = items.size
+    var done = 0
     items.chunked(chunkSize).forEach { chunk ->
         val chunkFailed = kotlin.runCatching {
             runChunkInTransaction { chunk.forEach(importOne) }
@@ -23,7 +26,12 @@ internal fun <T> importInChunks(
         if (chunkFailed) {
             chunk.forEach { item ->
                 kotlin.runCatching { importOne(item) }.onFailure { onImportError(item, it) }
+                done += 1
+                onProgress(done, total)
             }
+        } else {
+            done += chunk.size
+            onProgress(done, total)
         }
     }
 }
