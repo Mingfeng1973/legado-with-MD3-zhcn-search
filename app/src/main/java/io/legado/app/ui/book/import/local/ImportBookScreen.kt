@@ -5,8 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,8 +56,6 @@ import io.legado.app.R
 import io.legado.app.constant.AppConst
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.dialogs.selector
-import io.legado.app.lib.permission.Permissions
-import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.ActionItem
 import io.legado.app.ui.widget.components.AppPullToRefresh
@@ -70,7 +66,6 @@ import io.legado.app.ui.widget.components.button.series.SmallPlainButton
 import io.legado.app.ui.widget.components.button.series.SmallTonalButton
 import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.card.TextCard
-import io.legado.app.ui.widget.components.filePicker.FilePickerSheet
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.list.ListScaffold
 import io.legado.app.ui.widget.components.menu.AppAction
@@ -84,6 +79,7 @@ import io.legado.app.ui.widget.components.topbar.TopBarActionButton
 import io.legado.app.utils.ConvertUtils
 import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.toastOnUi
+import io.legado.app.help.book.StorageAccessPermission
 import io.legado.app.ui.file.FileManageActivity
 import java.io.File
 import org.koin.androidx.compose.koinViewModel
@@ -241,16 +237,10 @@ fun ImportBookRouteScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
-    var showFolderPicker by remember { mutableStateOf(false) }
     var showImportFileNameDialog by remember { mutableStateOf(false) }
     var pendingSingleAddBook by remember { mutableStateOf<ImportBook?>(null) }
     var fileNameJs by remember { mutableStateOf("") }
     var pickerTarget by remember { mutableStateOf(ImportFolderPickTarget.IMPORT_FOLDER) }
-    val selectDocTree = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        viewModel.dispatch(ImportBookIntent.FolderPicked(uri, pickerTarget))
-    }
     val selectBookFiles = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -263,10 +253,13 @@ fun ImportBookRouteScreen(
     ) { result ->
         val path = result.data?.getStringExtra(FileManageActivity.EXTRA_PICKED_FOLDER_PATH)
         if (result.resultCode == android.app.Activity.RESULT_OK && !path.isNullOrBlank()) {
-            viewModel.dispatch(ImportBookIntent.AppFolderPicked(Uri.fromFile(File(path))))
+            viewModel.dispatch(
+                ImportBookIntent.AppFolderPicked(Uri.fromFile(File(path)), pickerTarget)
+            )
         }
     }
-    val launchAppFolderPicker: () -> Unit = {
+    val launchAppFolderPicker: (ImportFolderPickTarget) -> Unit = { target ->
+        pickerTarget = target
         val open = {
             pickAppFolder.launch(
                 Intent(context, FileManageActivity::class.java).apply {
@@ -274,17 +267,7 @@ fun ImportBookRouteScreen(
                 }
             )
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            !Environment.isExternalStorageManager()
-        ) {
-            PermissionsCompat.Builder()
-                .addPermissions(*Permissions.Group.STORAGE)
-                .rationale("需要“所有文件访问”权限，授权后可在应用内直接选择书籍文件夹")
-                .onGranted { open() }
-                .request()
-        } else {
-            open()
-        }
+        StorageAccessPermission.request(onGranted = { open() })
     }
     val handleBack = {
         when {
@@ -299,8 +282,7 @@ fun ImportBookRouteScreen(
         viewModel.effects.collect { effect ->
             when (effect) {
                 is ImportBookEffect.RequestFolderPicker -> {
-                    pickerTarget = effect.target
-                    selectDocTree.launch(effect.initialUri)
+                    launchAppFolderPicker(effect.target)
                 }
 
                 is ImportBookEffect.OpenBook -> {
@@ -343,15 +325,12 @@ fun ImportBookRouteScreen(
         importProgress = importProgress,
         onIntent = viewModel::dispatch,
         onBackClick = handleBack,
-        showFolderPicker = showFolderPicker,
-        onShowFolderPickerChange = { showFolderPicker = it },
         showImportFileNameDialog = showImportFileNameDialog,
         onShowImportFileNameDialogChange = { showImportFileNameDialog = it },
         fileNameJs = fileNameJs,
         onFileNameJsChange = { fileNameJs = it },
         pendingSingleAddBook = pendingSingleAddBook,
         onPendingSingleAddBookChange = { pendingSingleAddBook = it },
-        onSelectAppFolder = launchAppFolderPicker,
         onSelectBookFiles = {
             selectBookFiles.launch(
                 arrayOf(
@@ -371,8 +350,6 @@ fun ImportBookScreen(
     importProgress: ImportProgress? = null,
     onIntent: (ImportBookIntent) -> Unit,
     onBackClick: () -> Unit,
-    showFolderPicker: Boolean,
-    onShowFolderPickerChange: (Boolean) -> Unit,
     showImportFileNameDialog: Boolean,
     onShowImportFileNameDialogChange: (Boolean) -> Unit,
     fileNameJs: String,
@@ -380,25 +357,8 @@ fun ImportBookScreen(
     pendingSingleAddBook: ImportBook?,
     onPendingSingleAddBookChange: (ImportBook?) -> Unit,
     onSelectBookFiles: () -> Unit,
-    onSelectAppFolder: (() -> Unit)? = null,
 ) {
-    BackHandler(enabled = !showFolderPicker && !showImportFileNameDialog) { onBackClick() }
-
-    FilePickerSheet(
-        show = showFolderPicker,
-        onDismissRequest = { onShowFolderPickerChange(false) },
-        title = stringResource(R.string.select_folder),
-        onSelectSysDir = {
-            onShowFolderPickerChange(false)
-            onIntent(ImportBookIntent.SelectFolderClick)
-        },
-        onSelectAppDir = onSelectAppFolder?.let { callback ->
-            {
-                onShowFolderPickerChange(false)
-                callback()
-            }
-        }
-    )
+    BackHandler(enabled = !showImportFileNameDialog) { onBackClick() }
 
     AppAlertDialog(
         show = showImportFileNameDialog,
@@ -462,7 +422,7 @@ fun ImportBookScreen(
         onBackClick = onBackClick,
         onSearchToggle = { onIntent(ImportBookIntent.SearchToggle(it)) },
         onSearchQueryChange = { onIntent(ImportBookIntent.SearchQueryChange(it)) },
-        onSelectFolder = { onShowFolderPickerChange(true) },
+        onSelectFolder = { onIntent(ImportBookIntent.SelectFolderClick) },
         onSelectBookFiles = onSelectBookFiles,
         onScanFolder = { onIntent(ImportBookIntent.ScanFolder) },
         onImportCurrentFolderAsManga = {
