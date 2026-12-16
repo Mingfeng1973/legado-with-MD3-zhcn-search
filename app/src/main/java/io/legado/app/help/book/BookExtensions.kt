@@ -2,7 +2,13 @@
 
 package io.legado.app.help.book
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.script.buildScriptBindings
 import com.script.rhino.RhinoScriptEngine
@@ -35,6 +41,7 @@ import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.exists
 import io.legado.app.utils.find
 import io.legado.app.utils.inputStream
+import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.isUri
 import io.legado.app.utils.normalizeFileName
 import io.legado.app.utils.splitNotBlank
@@ -201,6 +208,59 @@ private val localUriCache by lazy {
     ConcurrentHashMap<String, Uri>()
 }
 
+/** 统一授权变化后清空本地书 URI 缓存，让后续读取按新的权限重新解析。 */
+object LocalBookUriCache {
+    fun clear() = localUriCache.clear()
+}
+
+/**
+ * 已授予存储（Android 11+ 为“所有文件访问”）时，把外部存储 SAF 的 content:// 地址
+ * 直接映射到真实文件，避免恢复/换机后没有持久化 SAF 授权时逐本搜索目录或反复弹授权。
+ */
+internal fun Uri.directLocalFileIfGranted(): File? {
+    if (!isContentScheme()) return null
+    val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        ContextCompat.checkSelfPermission(
+            appCtx,
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+    if (!granted) return null
+    if (authority != "com.android.externalstorage.documents") return null
+    val documentId = runCatching {
+        when {
+            DocumentsContract.isDocumentUri(appCtx, this) ->
+                DocumentsContract.getDocumentId(this)
+            DocumentsContract.isTreeUri(this) ->
+                DocumentsContract.getTreeDocumentId(this)
+            else -> null
+        }
+    }.getOrNull() ?: return null
+    val path = when {
+        documentId.startsWith("raw:") -> documentId.removePrefix("raw:")
+        documentId == "primary:" -> Environment.getExternalStorageDirectory().absolutePath
+        documentId.startsWith("primary:") ->
+            File(Environment.getExternalStorageDirectory(), documentId.removePrefix("primary:"))
+                .absolutePath
+        documentId.startsWith("home:") ->
+            File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                documentId.removePrefix("home:")
+            ).absolutePath
+        else -> {
+            val separator = documentId.indexOf(':')
+            if (separator <= 0) return null
+            val volume = documentId.substring(0, separator)
+            val relative = documentId.substring(separator + 1)
+            if (relative.isEmpty()) File("/storage", volume).absolutePath
+            else File(File("/storage", volume), relative).absolutePath
+        }
+    }
+    return File(path).takeIf { it.exists() && it.canRead() }
+}
+
 fun Book.getLocalUri(directory: Boolean = false): Uri {
     if (!isLocal) {
         throw NoStackTraceException("不是本地书籍")
@@ -211,6 +271,14 @@ fun Book.getLocalUri(directory: Boolean = false): Uri {
         bookUrl.toUri()
     } else {
         Uri.fromFile(File(bookUrl))
+    }
+    // 恢复/换机后 content:// 的 SAF 持久授权通常已失效。已统一授予存储权限时
+    // 直接走真实文件，不触发目录授权弹窗，也不需要递归搜索目录。
+    val directFile = uri.directLocalFileIfGranted()
+    if (directFile != null && (if (directory) directFile.isDirectory else directFile.isFile)) {
+        val directUri = Uri.fromFile(directFile)
+        localUriCache[bookUrl] = directUri
+        return directUri
     }
     // 目录通过元数据验证。文件继续走现有的流探测与重定位流程。
     val directoryError = if (directory) {
