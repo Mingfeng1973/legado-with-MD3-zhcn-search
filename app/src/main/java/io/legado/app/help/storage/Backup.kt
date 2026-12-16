@@ -372,7 +372,9 @@ object Backup {
         currentCoroutineContext().ensureActive()
         report()
         backupBubblePackages(backupPath)
-        backupLocalCovers(backupPath)
+        if (backupSettingsGateway.currentSettings.backupCovers) {
+            backupLocalCovers(backupPath)
+        }
         backupLocalBookChapters(backupPath)
         val zipFileName = getNowZipFileName()
         val paths = (
