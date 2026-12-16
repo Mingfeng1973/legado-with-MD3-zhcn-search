@@ -12,6 +12,8 @@ internal data class BookRestorePlan(
     val booksToUpdate: List<Book>,
     val booksToInsert: List<Book>,
     val booksToDelete: List<Book>,
+    /** 备份里的旧 bookUrl 到当前书架上 bookUrl 的迁移映射（用于章节缓存与封面文件迁移）。 */
+    val bookUrlRemap: Map<String, String> = emptyMap(),
 ) {
     val booksToUpsert: List<Book>
         get() = booksToUpdate + booksToInsert
@@ -39,6 +41,7 @@ internal fun planBookRestore(
     val activeBooks = existingBooks.associateByTo(linkedMapOf()) { it.bookUrl }
     val booksToUpsert = linkedMapOf<String, Book>()
     val booksToDelete = linkedMapOf<String, Book>()
+    val bookUrlRemap = linkedMapOf<String, String>()
     val locationStatusCache = hashMapOf<String, LocalBookLocationStatus>()
     // 路径归一化要访问文件系统（canonicalPath），书多时逐本重复算会退化成 O(n²)。
     // 每个 URL 只归一化一次，后续全部走内存索引。
@@ -125,6 +128,9 @@ internal fun planBookRestore(
         }
 
         val restoredForSave = restoredBook.copy(bookUrl = resolution.targetBookUrl)
+        if (restoredBook.bookUrl != restoredForSave.bookUrl) {
+            bookUrlRemap[restoredBook.bookUrl] = restoredForSave.bookUrl
+        }
         booksToDelete.remove(restoredForSave.bookUrl)
         booksToUpsert[restoredForSave.bookUrl] = restoredForSave
         // 覆盖同 URL 的旧记录：先从索引里摘掉旧对象再加入新对象，避免索引里留下旧引用
@@ -139,6 +145,7 @@ internal fun planBookRestore(
         booksToUpdate = booksToUpdate,
         booksToInsert = booksToInsert,
         booksToDelete = booksToDelete.values.toList(),
+        bookUrlRemap = bookUrlRemap,
     )
 }
 
