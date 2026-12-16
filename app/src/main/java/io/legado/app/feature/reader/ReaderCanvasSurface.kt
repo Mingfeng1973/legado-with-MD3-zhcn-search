@@ -2231,6 +2231,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
     forceLightBackground: Boolean = false,
     // 非空时只绘制筛选命中的元素（放大窗只画可见的几行，避免每帧遍历整页）
     elementFilter: ((ReaderElement) -> Boolean)? = null,
+    // 放大窗专用：跳过所有背景类装饰（文字底色带/背景图/CSS 背景规则），保证纯白底
+    forceWhiteBackground: Boolean = false,
 ) {
     val native = drawContext.canvas.nativeCanvas
     val visibleDecorationCache = if (selectionPreviewStyle != null && activeSelection != null) {
@@ -2248,16 +2250,18 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
             .mergeBackgroundBounds()
     } else data.textBackgroundBands
     // 对照旧 `TextLine.drawStyledBackgrounds`：先背景色、再背景图，与翻页模式同一顺序。
-    visibleTextBackgroundBands.forEach { band ->
-        drawBackgroundBand(band, selection.toArgb())
-    }
-    data.textBackgrounds.forEach { run ->
-        ReaderTextBackgroundLoader.cached(run.image.source)?.let { bitmap ->
-            drawTextBackground(native, bitmap, run, data.textBackgroundPaint)
+    if (!forceWhiteBackground) {
+        visibleTextBackgroundBands.forEach { band ->
+            drawBackgroundBand(band, selection.toArgb())
         }
+        data.textBackgrounds.forEach { run ->
+            ReaderTextBackgroundLoader.cached(run.image.source)?.let { bitmap ->
+                drawTextBackground(native, bitmap, run, data.textBackgroundPaint)
+            }
+        }
+        drawSelectionStylePreview(selectionPreviewStyle, previewBounds, beforeText = true)
+        visibleDecorationCache.halfHighlights.forEach { it.draw(native) }
     }
-    drawSelectionStylePreview(selectionPreviewStyle, previewBounds, beforeText = true)
-    visibleDecorationCache.halfHighlights.forEach { it.draw(native) }
     val effectiveBackground = if (forceLightBackground) Color.White else solidBackground
     val foregroundOverrides = if (forceLightBackground) {
         // 白底放大窗：夜间模式的浅色字在白底上看不见，统一换成深色
@@ -2265,6 +2269,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
     } else {
         bookForegroundOverrides(data.paints.keys, effectiveBackground)
     }
+    // 白底上再把强调色（链接/搜索/朗读）也压到可读的深色
+    fun ensureContrastOnWhite(argb: Int): Int =
+        if (forceLightBackground && Color(argb).luminance() > 0.5f) 0xFF1F1F1F.toInt() else argb
     // 搜索命中和样式预览要按元素改颜色，这两段时间退回逐字绘制。
     val mergedTextRuns =
         if (previewing || page.searchStart != null) {
@@ -2279,9 +2286,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
             val run = mergedTextRuns[e]
             if (run == null) {
                 val paint = data.paints.getValue(e.style)
-                paint.color = if (previewing && activeSelection.contains(e, page.id.chapterIndex)) {
-                    selectionPreviewStyle.textColor ?: page.previewBaseTextColor(e)
-                } else page.resolvedColorArgb(e, readAloud.toArgb(), foregroundOverrides[e.style])
+                paint.color = ensureContrastOnWhite(
+                    if (previewing && activeSelection.contains(e, page.id.chapterIndex)) {
+                        selectionPreviewStyle.textColor ?: page.previewBaseTextColor(e)
+                    } else page.resolvedColorArgb(e, readAloud.toArgb(), foregroundOverrides[e.style])
+                )
                 // 与分页绘制和旧 TextHtmlColumn 一致：规则自定义线替代 HTML 原生线，
                 // 链接下划线仍由原生 Paint 绘制。
                 paint.isUnderlineText = (e.style.nativeUnderline && e.style.underline == null) ||
@@ -2295,11 +2304,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
                     canvas = native,
                     run = run,
                     stylePaint = data.paints.getValue(run.style),
-                    colorArgb = page.resolvedColorArgb(
+                    colorArgb = ensureContrastOnWhite(page.resolvedColorArgb(
                         run.first,
                         readAloud.toArgb(),
                         foregroundOverrides[run.style],
-                    ),
+                    )),
                     scratchPaint = data.mergedRunPaint,
                 )
             }
@@ -2347,18 +2356,20 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
     selectedBounds.forEach { rect ->
         drawRect(legacySelectionFill, Offset(rect.left, rect.top), Size(rect.width, rect.height))
     }
-    page.dynamicEmphasisUnderlineRuns().forEach { run ->
-        drawLine(
-            color = Color(run.style.colorArgb),
-            start = Offset(run.startPx, run.yPx),
-            end = Offset(run.endPx, run.yPx),
-            strokeWidth = run.style.widthPx,
-        )
+    if (!forceWhiteBackground) {
+        page.dynamicEmphasisUnderlineRuns().forEach { run ->
+            drawLine(
+                color = Color(run.style.colorArgb),
+                start = Offset(run.startPx, run.yPx),
+                end = Offset(run.endPx, run.yPx),
+                strokeWidth = run.style.widthPx,
+            )
+        }
+        visibleDecorationCache.contentRules.forEach { it.draw(native) }
+        visibleDecorationCache.styledUnderlines.forEach { it.draw(native) }
+        drawSelectionStylePreview(selectionPreviewStyle, previewBounds, beforeText = false)
+        visibleDecorationCache.overlayRules.forEach { it.draw(native) }
     }
-    visibleDecorationCache.contentRules.forEach { it.draw(native) }
-    visibleDecorationCache.styledUnderlines.forEach { it.draw(native) }
-    drawSelectionStylePreview(selectionPreviewStyle, previewBounds, beforeText = false)
-    visibleDecorationCache.overlayRules.forEach { it.draw(native) }
 }
 
 /**
@@ -4143,7 +4154,7 @@ private fun SelectionMagnifierWindow(
     val density = LocalDensity.current
     val winW = with(density) { 300.dp.toPx() }
     val winH = with(density) { 100.dp.toPx() }
-    val zoom = 2f
+    val zoom = 1.6f // 放大窗字号为原文的 80%（v24 是 2f）
 
     // 绘制数据缓存：同一页只构建一次（含合并绘制 run），拖动时不再逐帧重建
     val dataCache = remember { ScrollPageDrawCache(4) }
@@ -4185,13 +4196,15 @@ private fun SelectionMagnifierWindow(
         val winTop: Float
         if (fingerPos != null) {
             winLeft = (fingerPos.x - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
+            // 窗口与手指保持约两行字的距离，避免遮挡
+            val gap = 96f
             // 手指上方放得下就放上方，否则放下方（避开手指）
-            val above = fingerPos.y - winH - 24f
-            winTop = if (above >= 0f) above else (fingerPos.y + 24f)
+            val above = fingerPos.y - winH - gap
+            winTop = if (above >= 0f) above else (fingerPos.y + gap)
                 .coerceAtMost((size.height - winH).coerceAtLeast(0f))
         } else {
             winLeft = (sampleX - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
-            winTop = (sampleY - winH - 24f).coerceAtLeast(0f)
+            winTop = (sampleY - winH - 96f).coerceAtLeast(0f)
         }
 
         // 圆角白底
@@ -4223,6 +4236,7 @@ private fun SelectionMagnifierWindow(
                 castVariantArgb = android.graphics.Color.DKGRAY,
                 forceLightBackground = true,
                 elementFilter = elementFilter,
+                forceWhiteBackground = true,
             )
             native.restoreToCount(save)
         }
