@@ -43,7 +43,11 @@ sealed interface BackupConfigDialog {
     ) : BackupConfigDialog
 
     data class ConfirmLocalRestoreFallback(val error: String?) : BackupConfigDialog
-    data class Loading(@StringRes val titleRes: Int) : BackupConfigDialog
+    data class Loading(
+        @StringRes val titleRes: Int,
+        val done: Int = 0,
+        val total: Int = 0,
+    ) : BackupConfigDialog
 }
 
 sealed interface BackupConfigIntent {
