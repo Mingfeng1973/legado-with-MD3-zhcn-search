@@ -2730,6 +2730,25 @@ class ReadBookViewModel(
     }
 
     private fun requestBooksDirPicker(reloadChapterList: Boolean) {
+        if (!io.legado.app.help.book.StorageAccessPermission.hasAccess()) {
+            pendingBooksDirReloadChapterList = reloadChapterList
+            io.legado.app.help.book.StorageAccessPermission.request(
+                onGranted = {
+                    val book = ReadBook.book
+                    if (book != null) {
+                        if (reloadChapterList) {
+                            loadDelegate.doLoadChapterList(book)
+                        } else {
+                            execute { loadDelegate.initBook(book) }
+                        }
+                    }
+                },
+                onDenied = {
+                    _effects.tryEmit(ReadBookEffect.OpenBooksDirPicker)
+                },
+            )
+            return
+        }
         pendingBooksDirReloadChapterList = reloadChapterList
         _effects.tryEmit(ReadBookEffect.OpenBooksDirPicker)
     }
