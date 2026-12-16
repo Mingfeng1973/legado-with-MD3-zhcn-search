@@ -189,6 +189,7 @@ object PreferKey {
     const val clearWebViewData = "clearWebViewData"
     const val blockSourceBrowser = "blockSourceBrowser"
     const val onlyLatestBackup = "onlyLatestBackup"
+    const val backupCovers = "backupCovers"
 
     // —— 视频播放设置 ——
     const val videoAutoPlay = "videoAutoPlay"
