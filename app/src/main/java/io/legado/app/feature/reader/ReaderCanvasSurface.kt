@@ -437,8 +437,8 @@ fun ReaderCanvasSurface(
     val nativeMagnifier = remember(hostView) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                val w = with(magDensity) { 340.dp.toPx() }.toInt()
-                val h = with(magDensity) { 110.dp.toPx() }.toInt()
+                val w = with(magDensity) { 300.dp.toPx() }.toInt()
+                val h = with(magDensity) { 100.dp.toPx() }.toInt()
                 // 浅灰色半透明圆角覆盖层，让放大窗与主窗背景有对比
                 val overlay = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.RECTANGLE
@@ -461,11 +461,18 @@ fun ReaderCanvasSurface(
     DisposableEffect(nativeMagnifier) {
         onDispose { nativeMagnifier?.dismiss() }
     }
+    // 放大窗纵向固定在首次出现的高度，之后只随手指左右移动
+    var magFixedY by remember { mutableFloatStateOf(-1f) }
     // 同步更新放大镜位置（拖动时每帧直接调用，避免重组/协程调度的延迟，跟手更顺滑）
     fun syncMagnifier(src: Offset?) {
         val mag = nativeMagnifier ?: return
-        if (src != null && src != Offset.Unspecified) mag.show(src.x, src.y)
-        else mag.dismiss()
+        if (src != null && src != Offset.Unspecified) {
+            if (magFixedY < 0f) magFixedY = src.y
+            mag.show(src.x, magFixedY)
+        } else {
+            mag.dismiss()
+            magFixedY = -1f
+        }
     }
     LaunchedEffect(selectionMagnifierSource) {
         syncMagnifier(selectionMagnifierSource)
@@ -2090,8 +2097,8 @@ private class ReaderScrollBoundaryReached : CancellationException()
 /** 旧 `ReadView.longPressTimeout`：长按判定的固定阈值（不是平台 `longPressTimeout`）。 */
 private const val LONG_PRESS_TIMEOUT_MILLIS = 600L
 
-/** 旧 `TextColumn.selectedPaint`（`#63858585`）：选区/搜索命中是压在字形上的 39% 灰块。 */
-private val legacySelectionFill = Color(0x63858585)
+/** 选区/搜索命中：黄色半透明高亮块（替代旧的 39% 灰块）。 */
+private val legacySelectionFill = Color(0x80FFD54F)
 
 /** 旧 `BatteryViewOrgin` 经典模式的数字字体（`assets/font/number.ttf`）。 */
 private val batteryClassicTypeface: android.graphics.Typeface? by lazy {
