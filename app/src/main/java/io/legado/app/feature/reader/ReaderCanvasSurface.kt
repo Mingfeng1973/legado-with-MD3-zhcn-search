@@ -439,18 +439,17 @@ fun ReaderCanvasSurface(
             try {
                 val w = with(magDensity) { 300.dp.toPx() }.toInt()
                 val h = with(magDensity) { 100.dp.toPx() }.toInt()
-                // 浅灰色半透明圆角覆盖层，让放大窗与主窗背景有对比
+                // 纯白不透明圆角边框（内部保持透明，放大的原文才可见）
                 val overlay = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                     cornerRadius = 12f * magDensity.density
-                    setColor(0x22B0B0B0) // 浅灰半透明
-                    setStroke((1.5f * magDensity.density).toInt(), 0x55FFFFFF.toInt())
+                    setColor(0x00FFFFFF) // 内部透明，不遮挡放大内容
+                    setStroke((2f * magDensity.density).toInt(), 0xFFFFFFFF.toInt()) // 纯白不透明边框
                 }
                 Magnifier.Builder(hostView)
                     .setSize(w, h)
                     .setCornerRadius(12f * magDensity.density)
                     .setInitialZoom(1.6f)
-                    .setDefaultSourceToMagnifierOffset(0, -(h / 2 + 20))
                     .setOverlay(overlay)
                     .build()
             } catch (e: Exception) {
@@ -461,14 +460,15 @@ fun ReaderCanvasSurface(
     DisposableEffect(nativeMagnifier) {
         onDispose { nativeMagnifier?.dismiss() }
     }
-    // 放大窗纵向固定在首次出现的高度，之后只随手指左右移动
+    // 放大窗纵向固定在首次出现的高度，窗口只左右移动；采样源仍跟手，内容自由移动
     var magFixedY by remember { mutableFloatStateOf(-1f) }
-    // 同步更新放大镜位置（拖动时每帧直接调用，避免重组/协程调度的延迟，跟手更顺滑）
+    // 同步更新放大镜（拖动时每帧直接调用，跟手丝滑）
+    // show(源x, 源y, 窗x, 窗y)：源跟手决定放大内容，窗y 固定、窗x 跟手
     fun syncMagnifier(src: Offset?) {
         val mag = nativeMagnifier ?: return
         if (src != null && src != Offset.Unspecified) {
             if (magFixedY < 0f) magFixedY = src.y
-            mag.show(src.x, magFixedY)
+            mag.show(src.x, src.y, src.x, magFixedY)
         } else {
             mag.dismiss()
             magFixedY = -1f
