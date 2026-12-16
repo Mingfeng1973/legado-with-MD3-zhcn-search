@@ -34,6 +34,17 @@ import java.io.File
 
 class FileManageActivity : VMBaseActivity<ActivityFileManageBinding, FileManageViewModel>() {
 
+    companion object {
+        const val EXTRA_PICK_FOLDER = "pick_folder_mode"
+        const val EXTRA_PICKED_FOLDER_PATH = "picked_folder_path"
+        private const val MENU_PICK_FOLDER_ID = 1001
+    }
+
+    /** 应用内选文件夹模式：标题栏多一个“选择当前文件夹”，返回所选目录路径。 */
+    private val pickFolderMode: Boolean by lazy {
+        intent.getBooleanExtra(EXTRA_PICK_FOLDER, false)
+    }
+
     override val binding by viewBinding(ActivityFileManageBinding::inflate)
     override val viewModel by viewModels<FileManageViewModel>()
     private val dirParent = ".."
@@ -52,7 +63,47 @@ class FileManageActivity : VMBaseActivity<ActivityFileManageBinding, FileManageV
         super.onCreate(savedInstanceState)
         initView()
         initSearchView()
+        if (pickFolderMode) {
+            // 选书籍文件夹必须从存储根开始，默认根在应用专属目录，走不到下载/书籍目录
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                android.os.Environment.isExternalStorageManager()
+            ) {
+                viewModel.rootDoc = android.os.Environment.getExternalStorageDirectory()
+            }
+            setupPickFolderMode()
+        }
         viewModel.upFiles(viewModel.rootDoc)
+    }
+
+    private fun setupPickFolderMode() {
+        binding.titleBar.title = getString(R.string.select_folder)
+        invalidateOptionsMenu()
+    }
+
+    override fun onCompatCreateOptionsMenu(menu: android.view.Menu): Boolean {
+        if (pickFolderMode) {
+            menu.add(0, MENU_PICK_FOLDER_ID, 0, R.string.select_folder).apply {
+                setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
+        }
+        return super.onCompatCreateOptionsMenu(menu) || pickFolderMode
+    }
+
+    override fun onCompatOptionsItemSelected(item: android.view.MenuItem): Boolean {
+        if (item.itemId == MENU_PICK_FOLDER_ID) {
+            pickCurrentFolder()
+            return true
+        }
+        return super.onCompatOptionsItemSelected(item)
+    }
+
+    private fun pickCurrentFolder() {
+        val dir = viewModel.lastDir ?: return
+        setResult(
+            RESULT_OK,
+            android.content.Intent().putExtra(EXTRA_PICKED_FOLDER_PATH, dir.absolutePath)
+        )
+        finish()
     }
 
     private fun initView() {
@@ -186,7 +237,7 @@ class FileManageActivity : VMBaseActivity<ActivityFileManageBinding, FileManageV
                         viewModel.subDocs.add(item)
                         pathAdapter.setItems(viewModel.subDocs)
                         viewModel.upFiles(item)
-                    } else {
+                    } else if (!pickFolderMode) {
                         openFileUri(
                             FileProvider.getUriForFile(
                                 this@FileManageActivity,
@@ -199,7 +250,7 @@ class FileManageActivity : VMBaseActivity<ActivityFileManageBinding, FileManageV
             }
             binding.root.setOnLongClickListener { view ->
                 val item = getItemByLayoutPosition(holder.layoutPosition)
-                if (item == viewModel.lastDir) {
+                if (item == viewModel.lastDir || pickFolderMode) {
                     return@setOnLongClickListener true
                 }
                 item?.let {
