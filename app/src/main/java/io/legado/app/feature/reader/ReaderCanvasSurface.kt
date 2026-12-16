@@ -94,6 +94,9 @@ import androidx.compose.ui.semantics.verticalScrollAxisRange
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import android.view.WindowManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
@@ -1165,6 +1168,9 @@ fun ReaderCanvasSurface(
                     }
                     selectionDragEndpoint = grabbedEndpoint
                     selectionDragHandleCenter = null
+                    if (grabbingStart || grabbingEnd) {
+                        selectionFingerPosition = down.position
+                    }
                     if (!grabbingStart && !grabbingEnd) {
                         textSelection = null
                         selectionMagnifierSource = null
@@ -2046,7 +2052,7 @@ fun ReaderCanvasSurface(
             selectionPreviewStyle = selectionPreviewStyle,
             cachedImage = cachedImage,
             redrawSignal = redrawSignal,
-            modifier = Modifier.fillMaxSize(),
+            handleDragging = { selectionDragEndpoint != null },
         )
     }
 }
@@ -4131,7 +4137,7 @@ private fun drawNumberedParagraphMarker(canvas: android.graphics.Canvas, marker:
 /**
  * 文字选择放大窗（静读天下式）：
  * - 自绘白底 + 真实页面数据重绘，排版与原文完全一致；
- * - 采样点来自选区端点（selectionMagnifierSource），内容随拖动连续移动；
+ * - 采样点跟手指走（连续像素取景），像真放大镜在纸上滑动；
  * - 窗口位置按手指位置避让：上方放不下就放下方，始终不被手指遮挡；
  * - 只重绘自身画布，拖动时不会导致整页重组。
  */
@@ -4149,8 +4155,18 @@ private fun SelectionMagnifierWindow(
     selectionPreviewStyle: TextProcessStyle?,
     cachedImage: (ReaderElement.Image) -> Bitmap?,
     redrawSignal: State<Long>,
-    modifier: Modifier = Modifier,
+    handleDragging: () -> Boolean,
 ) {
+    // 没有选区或已松手就不显示放大窗（Popup 不在组合里，窗口随之销毁）。
+    // derivedStateOf 保证拖动每帧只重绘，只在 null↔非空切换时才重组。
+    val visible by remember { derivedStateOf { source() != null } }
+    // 窗口在手指的哪一侧：一次拖动内固定不变，避免窗口跨过手指来回跳。
+    // null = 本次手势还没判定。普通数组作持有者，draw 期写它不会触发重组。
+    val sideHolder = remember { arrayOf<Boolean?>(null) }
+    if (!visible || activeSelection == null) {
+        sideHolder[0] = null
+        return
+    }
     val density = LocalDensity.current
     val winW = with(density) { 300.dp.toPx() }
     val winH = with(density) { 100.dp.toPx() }
@@ -4159,25 +4175,53 @@ private fun SelectionMagnifierWindow(
     // 绘制数据缓存：同一页只构建一次（含合并绘制 run），拖动时不再逐帧重建
     val dataCache = remember { ScrollPageDrawCache(4) }
     remember(page) { dataCache.ensure(page) }
+    // 真实行高（众数，排除标题等大字号行），只在换页时算一次；用作“两行字”的避让间距
+    val lineHeight = remember(page) {
+        val heights = dataCache.ensure(page).textElements.asSequence()
+            .filter { it.style.fontSizePx > 0f }
+            .map { kotlin.math.round(it.bounds.height).toInt() }
+            .filter { it > 0 }
+        heights.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.toFloat()
+            ?: page.elements.firstOrNull()?.bounds?.height?.takeIf { it > 0f }
+            ?: with(density) { 100.dp.toPx() / 4f }
+    }
 
-    Canvas(modifier = modifier) {
+    // 用独立窗口（Popup）显示放大窗：脱离阅读页面的护眼/夜览整体滤镜，
+    // 白底才是真正的纯白。FLAG_NOT_TOUCHABLE 保证不抢手势，触摸照常到阅读层。
+    Popup(
+        alignment = Alignment.TopStart,
+        offset = IntOffset.Zero,
+        onDismissRequest = null,
+        properties = PopupProperties(
+            flags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            excludeFromSystemGesture = false,
+        ),
+    ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
         redrawSignal.value
         // 只在绘制期读取（拖动每帧变化），不触发整页重组
         val cursor = source() ?: return@Canvas
         if (cursor == Offset.Unspecified) return@Canvas
         val fingerPos = finger()
 
+        // 采样点跟手指走（连续）：像真放大镜在纸上滑，不再按字/按行跳动。
+        // 拖手柄时用选区端点：它本来就由“手柄平移量”连续推导，且正好对准文字行中心。
+        val sampleViewport = if (handleDragging()) cursor else fingerPos ?: cursor
         // 采样点命中的页面（滚动模式可能跨页），把采样点转成该页局部坐标
         val layout = if (transitionMode == ReaderTransitionMode.SCROLL) {
             ReaderPageViewportLayout.scroll(pages, scrollOffset())
         } else {
             ReaderPageViewportLayout.paged(pages)
         }
-        val placement = layout.pageAt(cursor.x, cursor.y)
+        val placement = layout.pageAt(sampleViewport.x, sampleViewport.y)
         val targetPage = placement?.page ?: page
         val drawData = dataCache.ensure(targetPage)
-        val localY = placement?.localY(cursor.y) ?: cursor.y
-        val sampleX = cursor.x
+        val localY = placement?.localY(sampleViewport.y) ?: sampleViewport.y
+        val sampleX = sampleViewport.x
         val sampleY = localY
 
         val selectedBounds: List<ReaderRect> = if (activeSelection == null) emptyList<ReaderRect>()
@@ -4192,19 +4236,36 @@ private fun SelectionMagnifierWindow(
             e.bounds.bottom >= pageTop - 8f && e.bounds.top <= pageBottom + 8f
         }
 
+        val gap = lineHeight * 2f
+        val maxWinTop = (size.height - winH).coerceAtLeast(0f)
+        val maxWinLeft = (size.width - winW).coerceAtLeast(0f)
         val winLeft: Float
         val winTop: Float
         if (fingerPos != null) {
-            winLeft = (fingerPos.x - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
-            // 窗口与手指保持约两行字的距离，避免遮挡
-            val gap = 96f
-            // 手指上方放得下就放上方，否则放下方（避开手指）
-            val above = fingerPos.y - winH - gap
-            winTop = if (above >= 0f) above else (fingerPos.y + gap)
-                .coerceAtMost((size.height - winH).coerceAtLeast(0f))
+            // 本次手势的窗口侧：起手时上方放得下就在上方，否则放下方；之后一直保持
+            val below = sideHolder[0] ?: (fingerPos.y - winH - gap < 0f).also { sideHolder[0] = it }
+            if (below) {
+                // 窗口在手指下方，随手指下移；下方放不下就跳屏幕中间
+                if (fingerPos.y + gap <= maxWinTop) {
+                    winLeft = (fingerPos.x - winW / 2f).coerceIn(0f, maxWinLeft)
+                    winTop = fingerPos.y + gap
+                } else {
+                    winLeft = maxWinLeft / 2f
+                    winTop = maxWinTop / 2f
+                }
+            } else {
+                // 窗口在手指上方，随手指上移；上方放不下就跳屏幕中间
+                if (fingerPos.y - winH - gap >= 0f) {
+                    winLeft = (fingerPos.x - winW / 2f).coerceIn(0f, maxWinLeft)
+                    winTop = fingerPos.y - winH - gap
+                } else {
+                    winLeft = maxWinLeft / 2f
+                    winTop = maxWinTop / 2f
+                }
+            }
         } else {
-            winLeft = (sampleX - winW / 2f).coerceIn(0f, (size.width - winW).coerceAtLeast(0f))
-            winTop = (sampleY - winH - 96f).coerceAtLeast(0f)
+            winLeft = (sampleX - winW / 2f).coerceIn(0f, maxWinLeft)
+            winTop = (sampleY - winH - gap).coerceAtLeast(0f)
         }
 
         // 圆角白底
@@ -4240,5 +4301,6 @@ private fun SelectionMagnifierWindow(
             )
             native.restoreToCount(save)
         }
+    }
     }
 }
