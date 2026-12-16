@@ -82,6 +82,7 @@ import io.legado.app.domain.model.PlaybackCapsuleSource
 import io.legado.app.domain.model.PlaybackCapsuleState
 import io.legado.app.help.LocalNetworkAccess
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.StorageAccessPermission
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.http.LocalNetworkBlockedNotifier
@@ -402,6 +403,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
             toastOnUi(R.string.local_network_permission_required)
         }
     }
+
     private var shouldApplyDefaultToRead = true
     private var restoredReadBookRoute: MainRouteReadBook? = null
     internal var activeReadBookInputHandler: ReadBookInputHandler? = null
@@ -443,6 +445,7 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
         super.onCreate(savedInstanceState)
 
         if (checkStartupRoute()) return
+        StorageAccessPermission.requestIfNeeded()
         val shouldAutoCheckUpdate = startupUpdateCheckGate.consume(
             otherSettingsGateway.currentSettings.autoCheckUpdateOnStart
         )
