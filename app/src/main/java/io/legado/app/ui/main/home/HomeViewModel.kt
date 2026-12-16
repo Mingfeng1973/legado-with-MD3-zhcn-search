@@ -95,6 +95,7 @@ class HomeViewModel(
             isBackupLoading = backup.isLoading,
             isBackupLoadError = backup.isLoadError,
             isBackupActionRunning = backup.isActionRunning,
+            backupProgress = backup.progress,
             activeDialog = dialog,
             activeSheet = sheet,
         )
@@ -256,7 +257,9 @@ class HomeViewModel(
         savePath: Boolean = false,
     ) {
         if (!backupActionMutex.tryLock()) return
-        _backupState.update { it.copy(isActionRunning = true) }
+        _backupState.update {
+            it.copy(isActionRunning = true, progress = HomeBackupProgress("备份中…", 0, 1))
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 runCatching {
@@ -266,7 +269,11 @@ class HomeViewModel(
                     if (destination != HomeBackupDestination.Local) {
                         webDavBackupUseCase.refreshConfig()
                     }
-                    backupRestoreUseCase.backup(path, destination.mode)
+                    backupRestoreUseCase.backup(path, destination.mode) { done, total ->
+                        _backupState.update {
+                            it.copy(progress = HomeBackupProgress("备份中…", done, total))
+                        }
+                    }
                 }.onSuccess {
                     _effects.emit(HomeEffect.ShowMessage(R.string.backup_success))
                     if (destination != HomeBackupDestination.Local) {
@@ -282,7 +289,7 @@ class HomeViewModel(
                     )
                 }
             } finally {
-                _backupState.update { it.copy(isActionRunning = false) }
+                _backupState.update { it.copy(isActionRunning = false, progress = null) }
                 backupActionMutex.unlock()
             }
         }
@@ -290,11 +297,17 @@ class HomeViewModel(
 
     private fun restoreLocal(uri: String) {
         if (!backupActionMutex.tryLock()) return
-        _backupState.update { it.copy(isActionRunning = true) }
+        _backupState.update {
+            it.copy(isActionRunning = true, progress = HomeBackupProgress("恢复中…", 0, 1))
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 runCatching {
-                    backupRestoreUseCase.restoreLocal(uri)
+                    backupRestoreUseCase.restoreLocal(uri) { done, total ->
+                        _backupState.update {
+                            it.copy(progress = HomeBackupProgress("恢复中…", done, total))
+                        }
+                    }
                 }.onSuccess {
                     _effects.emit(HomeEffect.ShowMessage(R.string.restore_success))
                 }.onFailure { error ->
@@ -307,7 +320,7 @@ class HomeViewModel(
                     )
                 }
             } finally {
-                _backupState.update { it.copy(isActionRunning = false) }
+                _backupState.update { it.copy(isActionRunning = false, progress = null) }
                 backupActionMutex.unlock()
             }
         }
@@ -317,11 +330,17 @@ class HomeViewModel(
         val backup = _backupState.value.latest ?: return
         _activeDialog.value = null
         if (!backupActionMutex.tryLock()) return
-        _backupState.update { it.copy(isActionRunning = true) }
+        _backupState.update {
+            it.copy(isActionRunning = true, progress = HomeBackupProgress("恢复中…", 0, 1))
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 runCatching {
-                    webDavBackupUseCase.restore(backup.name)
+                    webDavBackupUseCase.restore(backup.name) { done, total ->
+                        _backupState.update {
+                            it.copy(progress = HomeBackupProgress("恢复中…", done, total))
+                        }
+                    }
                 }.onSuccess {
                     _effects.emit(HomeEffect.ShowMessage(R.string.restore_success))
                 }.onFailure { error ->
@@ -334,7 +353,7 @@ class HomeViewModel(
                     )
                 }
             } finally {
-                _backupState.update { it.copy(isActionRunning = false) }
+                _backupState.update { it.copy(isActionRunning = false, progress = null) }
                 backupActionMutex.unlock()
             }
         }
@@ -380,6 +399,7 @@ class HomeViewModel(
         val isLoading: Boolean = true,
         val isLoadError: Boolean = false,
         val isActionRunning: Boolean = false,
+        val progress: HomeBackupProgress? = null,
     )
 
     private fun WebDavBackup.toUi() = HomeBackupUi(
