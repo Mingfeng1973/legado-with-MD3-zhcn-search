@@ -575,6 +575,8 @@ class ImportBookViewModel(
             .filter { !it.isDir && !it.isOnBookShelf }
 
         if (selectedBooks.isEmpty()) return
+        // 先亮出 0/总数，点完立刻有反馈（分块导入很慢，第一本落库前不能让界面空白）
+        _importProgress.value = ImportProgress(0, selectedBooks.size)
 
         execute {
             LocalBook.importFiles(selectedBooks.map { it.file.uri }) { done, total ->
@@ -594,6 +596,7 @@ class ImportBookViewModel(
     private fun importPickedBookFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         uris.forEach { it.takePersistablePermissionSafely(context) }
+        _importProgress.value = ImportProgress(0, uris.size)
         execute {
             LocalBook.importFiles(uris) { done, total ->
                 _importProgress.value = ImportProgress(done, total)
