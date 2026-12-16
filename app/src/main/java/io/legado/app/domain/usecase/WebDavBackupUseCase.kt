@@ -19,9 +19,9 @@ class WebDavBackupUseCase(
         return webDavBackupGateway.test()
     }
 
-    suspend fun backup() {
+    suspend fun backup(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) {
         webDavBackupGateway.syncConfig()
-        webDavBackupGateway.backup()
+        webDavBackupGateway.backup(onProgress)
     }
 
     suspend fun getBackupNames(): List<String> {
@@ -34,8 +34,11 @@ class WebDavBackupUseCase(
         return webDavBackupGateway.getLatestBackup()
     }
 
-    suspend fun restore(name: String) {
+    suspend fun restore(
+        name: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
         webDavBackupGateway.syncConfig()
-        webDavBackupGateway.restore(name)
+        webDavBackupGateway.restore(name, onProgress)
     }
 }
