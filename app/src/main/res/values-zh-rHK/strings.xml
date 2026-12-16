@@ -872,6 +872,9 @@
     <string name="sort_by_url">地址排序</string>
     <string name="text_font_weight_converter">文章字體轉換</string>
     <string name="select_backup_path">請選擇備份路徑</string>
+    <string name="backup_path_not_set">請先設定備份路徑</string>
+    <string name="backup_covers">備份封面</string>
+    <string name="backup_covers_summary">備份本地書、分組和系列封面；關閉可減小備份檔案大小</string>
     <string name="other">其它</string>
     <string name="official_account">legado-top</string>
     <string name="backup_summary">本地和WebDav壹起備份</string>
