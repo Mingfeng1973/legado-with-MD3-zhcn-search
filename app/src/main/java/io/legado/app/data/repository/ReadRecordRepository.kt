@@ -960,20 +960,34 @@ class ReadRecordRepository(
     /** 备份恢复后按取大值原则重算汇总，保证重复恢复幂等。 */
     suspend fun reconcileRestoredReadRecordTotals() {
         database.withTransaction {
+            // 会话表没有按书索引：逐条 getSessionsByBook 会让每本书都做一次全表扫描，
+            // 书多或记录多时恢复会慢成 N×全表。先一次读全表，再在内存按书分组。
+            val sessionsByBook = dao.allSession.groupBy {
+                Triple(it.deviceId, it.bookName, it.bookAuthor)
+            }
+            val updatedRecords = mutableListOf<ReadRecord>()
             dao.all.forEach { record ->
-                val sessions = dao.getSessionsByBook(record.deviceId, record.bookName, record.bookAuthor)
+                val sessions = sessionsByBook[
+                    Triple(record.deviceId, record.bookName, record.bookAuthor)
+                ] ?: return@forEach
                 if (sessions.isEmpty()) return@forEach
-                dao.update(record.copy(
+                updatedRecords += record.copy(
                     readTime = maxOf(record.readTime, sessions.sumOf { it.endTime - it.startTime }),
                     lastRead = maxOf(record.lastRead, sessions.maxOf { it.endTime }),
-                ))
+                )
             }
+            if (updatedRecords.isNotEmpty()) {
+                dao.update(*updatedRecords.toTypedArray())
+            }
+            val updatedDetails = mutableListOf<ReadRecordDetail>()
             dao.allDetail.forEach { detail ->
-                val sessions = dao.getSessionsByBook(detail.deviceId, detail.bookName, detail.bookAuthor)
+                val sessions = sessionsByBook[
+                    Triple(detail.deviceId, detail.bookName, detail.bookAuthor)
+                ] ?: return@forEach
                 val sessionTime = sessions.durationByDate()[detail.date] ?: 0L
                 val sessionWords = sessions.wordsByStartDate()[detail.date] ?: 0L
                 if (sessionTime <= 0L && sessionWords <= 0L) return@forEach
-                dao.insertDetail(detail.copy(
+                updatedDetails += detail.copy(
                     readTime = maxOf(detail.readTime, sessionTime),
                     readWords = maxOf(detail.readWords, sessionWords),
                     firstReadTime = minPositive(
@@ -982,8 +996,9 @@ class ReadRecordRepository(
                             .map { it.startTime }.filter { it > 0L }.minOrNull() ?: 0L,
                     ),
                     lastReadTime = maxOf(detail.lastReadTime, sessions.maxOf { it.endTime }),
-                ))
+                )
             }
+            updatedDetails.forEach { dao.insertDetail(it) }
         }
     }
 
