@@ -10,15 +10,22 @@ import splitties.init.appCtx
 
 class BackupRestoreRepository : BackupRestoreGateway {
 
-    override suspend fun backup(path: String?, mode: String) {
+    override suspend fun backup(
+        path: String?,
+        mode: String,
+        onProgress: (done: Int, total: Int) -> Unit,
+    ) {
         withContext(IO) {
-            Backup.backupLocked(appCtx, path, mode)
+            Backup.backupLocked(appCtx, path, mode, onProgress)
         }
     }
 
-    override suspend fun restoreLocal(uri: String) {
+    override suspend fun restoreLocal(
+        uri: String,
+        onProgress: (done: Int, total: Int) -> Unit,
+    ) {
         withContext(IO) {
-            Restore.restore(appCtx, uri.toUri())
+            Restore.restore(appCtx, uri.toUri(), onProgress)
         }
     }
 }
