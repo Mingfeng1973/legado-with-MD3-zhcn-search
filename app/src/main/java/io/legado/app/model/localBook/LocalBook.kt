@@ -509,7 +509,10 @@ object LocalBook {
      * 回滚，而错误计数只记了个别本，计数与落库不一致。任一本抛错即让异常越过块
      * 事务边界（整块回滚有保证），该块退回逐本无事务重放，单本失败按本隔离计数。
      */
-    fun importFiles(uris: List<Uri>) {
+    fun importFiles(
+        uris: List<Uri>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
         var errorCount = 0
         importInChunks(
             items = uris,
@@ -521,6 +524,7 @@ object LocalBook {
                 AppLog.put("ImportFile Error:\nFile $fileDoc\n${error.localizedMessage}", error)
                 errorCount += 1
             },
+            onProgress = onProgress,
         )
         if (uris.isNotEmpty() && errorCount >= uris.size) {
             throw NoStackTraceException("ImportFiles Error:\nAll input files occur error")
