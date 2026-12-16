@@ -58,6 +58,7 @@ sealed interface BackupConfigIntent {
     data class SetSyncBookProgressPlus(val value: Boolean) : BackupConfigIntent
     data class SetAutoCheckNewBackup(val value: Boolean) : BackupConfigIntent
     data class SetOnlyLatestBackup(val value: Boolean) : BackupConfigIntent
+    data class SetBackupCovers(val value: Boolean) : BackupConfigIntent
     data class SetBackupSyncMode(val value: String) : BackupConfigIntent
     data class OpenSheet(val sheet: BackupConfigSheet) : BackupConfigIntent
     data object DismissSheet : BackupConfigIntent
