@@ -274,7 +274,16 @@ class BackupConfigViewModel(
     private fun performBackup(path: String, mode: String) {
         _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.backup)) }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { backupRestoreUseCase.backup(path, mode) }
+            runCatching {
+                backupRestoreUseCase.backup(path, mode) { done, total ->
+                    _uiState.update {
+                        it.copy(
+                            activeDialog = (it.activeDialog as? BackupConfigDialog.Loading)
+                                ?.copy(done = done, total = total)
+                        )
+                    }
+                }
+            }
                 .onSuccess {
                     withContext(Dispatchers.Main) {
                         _uiState.update { it.copy(activeDialog = null) }
@@ -300,7 +309,16 @@ class BackupConfigViewModel(
     private fun restoreLocal(uri: String) {
         _uiState.update { it.copy(activeDialog = BackupConfigDialog.Loading(R.string.on_restore)) }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { backupRestoreUseCase.restoreLocal(Uri.parse(uri).toString()) }
+            runCatching {
+                backupRestoreUseCase.restoreLocal(Uri.parse(uri).toString()) { done, total ->
+                    _uiState.update {
+                        it.copy(
+                            activeDialog = (it.activeDialog as? BackupConfigDialog.Loading)
+                                ?.copy(done = done, total = total)
+                        )
+                    }
+                }
+            }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
                     onFailure = { finishRestoreFailure(it.localizedMessage) },
@@ -344,7 +362,16 @@ class BackupConfigViewModel(
             it.copy(activeSheet = null, activeDialog = BackupConfigDialog.Loading(R.string.on_restore))
         }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { webDavBackupUseCase.restore(name) }
+            runCatching {
+                webDavBackupUseCase.restore(name) { done, total ->
+                    _uiState.update {
+                        it.copy(
+                            activeDialog = (it.activeDialog as? BackupConfigDialog.Loading)
+                                ?.copy(done = done, total = total)
+                        )
+                    }
+                }
+            }
                 .fold(
                     onSuccess = { finishRestoreSuccess() },
                     onFailure = { finishRestoreFailure(it.localizedMessage, webDav = true) },
