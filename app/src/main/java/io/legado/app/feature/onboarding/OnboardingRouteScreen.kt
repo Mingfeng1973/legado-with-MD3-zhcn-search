@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.help.config.ThemeConfigStore
+import io.legado.app.help.book.StorageAccessPermission
 import io.legado.app.utils.takePersistablePermissionSafely
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.flow.collectLatest
@@ -40,6 +41,7 @@ fun OnboardingRouteScreen(
     }
 
     LaunchedEffect(Unit) {
+        StorageAccessPermission.requestIfNeeded()
         viewModel.effects.collectLatest { effect ->
             when (effect) {
                 OnboardingEffect.NavigateHome -> onNavigateHome()
