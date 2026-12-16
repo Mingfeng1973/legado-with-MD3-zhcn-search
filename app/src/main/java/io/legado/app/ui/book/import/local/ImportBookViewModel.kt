@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.flowOn
@@ -70,6 +71,10 @@ data class ImportBookUiState(
     override val isSearch: Boolean get() = interaction.isSearchMode
     override val isLoading: Boolean get() = interaction.isLoading
 }
+
+/** 批量导入进度：null 表示没有导入在进行。 */
+@Immutable
+data class ImportProgress(val done: Int, val total: Int)
 
 enum class ImportFolderPickTarget {
     DEFAULT_BOOK,
@@ -141,6 +146,8 @@ class ImportBookViewModel(
     )
     private val _effects = MutableSharedFlow<ImportBookEffect>(extraBufferCapacity = 1)
     val effects = _effects.asSharedFlow()
+    private val _importProgress = MutableStateFlow<ImportProgress?>(null)
+    val importProgress = _importProgress.asStateFlow()
 
     private var scanDocJob: Job? = null
     private var autoSyncJob: Job? = null
@@ -570,13 +577,16 @@ class ImportBookViewModel(
         if (selectedBooks.isEmpty()) return
 
         execute {
-            LocalBook.importFiles(selectedBooks.map { it.file.uri })
+            LocalBook.importFiles(selectedBooks.map { it.file.uri }) { done, total ->
+                _importProgress.value = ImportProgress(done, total)
+            }
         }.onError {
             _effects.tryEmit(ImportBookEffect.ShowToast("添加书架失败，请尝试重新选择文件夹"))
             AppLog.put("添加书架失败\n${it.localizedMessage}", it)
         }.onSuccess {
             _effects.tryEmit(ImportBookEffect.ShowToast("添加书架成功"))
         }.onFinally {
+            _importProgress.value = null
             clearSelection()
         }
     }
@@ -585,12 +595,16 @@ class ImportBookViewModel(
         if (uris.isEmpty()) return
         uris.forEach { it.takePersistablePermissionSafely(context) }
         execute {
-            LocalBook.importFiles(uris)
+            LocalBook.importFiles(uris) { done, total ->
+                _importProgress.value = ImportProgress(done, total)
+            }
         }.onError {
             _effects.tryEmit(ImportBookEffect.ShowToast("添加书架失败，请重新选择书籍文件"))
             AppLog.put("添加书架失败\n${it.localizedMessage}", it)
         }.onSuccess {
             _effects.tryEmit(ImportBookEffect.ShowToast("添加书架成功"))
+        }.onFinally {
+            _importProgress.value = null
         }
     }
 
