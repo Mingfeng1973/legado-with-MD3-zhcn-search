@@ -4236,7 +4236,7 @@ private fun SelectionMagnifierWindow(
             e.bounds.bottom >= pageTop - 8f && e.bounds.top <= pageBottom + 8f
         }
 
-        val gap = lineHeight * 2f
+        val gap = lineHeight * 4f // 四行字间距，避免被手指遮挡
         val maxWinTop = (size.height - winH).coerceAtLeast(0f)
         val maxWinLeft = (size.width - winW).coerceAtLeast(0f)
         val winLeft: Float
