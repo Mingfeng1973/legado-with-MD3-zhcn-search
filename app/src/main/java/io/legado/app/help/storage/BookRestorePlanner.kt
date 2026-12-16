@@ -33,42 +33,103 @@ internal fun planBookRestore(
     ignoreLocalBook: Boolean,
     locationStatus: (String) -> LocalBookLocationStatus,
     normalizeLocation: (String) -> String = ::normalizeLocalBookLocation,
+    onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ): BookRestorePlan {
     val existingBookUrls = existingBooks.mapTo(hashSetOf()) { it.bookUrl }
     val activeBooks = existingBooks.associateByTo(linkedMapOf()) { it.bookUrl }
     val booksToUpsert = linkedMapOf<String, Book>()
     val booksToDelete = linkedMapOf<String, Book>()
     val locationStatusCache = hashMapOf<String, LocalBookLocationStatus>()
+    // 路径归一化要访问文件系统（canonicalPath），书多时逐本重复算会退化成 O(n²)。
+    // 每个 URL 只归一化一次，后续全部走内存索引。
+    val normalizedUrlCache = hashMapOf<String, String>()
+    fun cachedNormalize(url: String): String =
+        normalizedUrlCache.getOrPut(url) { normalizeLocation(url) }
+
+    // 本地书按归一化路径归类；增删时同步维护，替代对 activeBooks 的全量 filter。
+    val localByLocation = hashMapOf<String, MutableList<Book>>()
+    fun indexLocal(book: Book) {
+        if (!book.isLocal) return
+        localByLocation.getOrPut(cachedNormalize(book.bookUrl)) { arrayListOf() }.add(book)
+    }
+    fun unindexLocal(book: Book) {
+        if (!book.isLocal) return
+        val location = cachedNormalize(book.bookUrl)
+        val list = localByLocation[location] ?: return
+        list.remove(book)
+        if (list.isEmpty()) localByLocation.remove(location)
+    }
+    // 迁移副本索引：(文件名, 书名, 作者) 完全相同的本地书，替代全量 filter 查副本。
+    val relocatedByKey = hashMapOf<RelocationKey, MutableList<Book>>()
+    fun relocatedKeyOf(book: Book): RelocationKey? {
+        if (!book.isLocal || book.originName.isBlank() || book.name.isBlank()) return null
+        return RelocationKey(book.originName, book.name, book.author)
+    }
+    fun indexRelocated(book: Book) {
+        val key = relocatedKeyOf(book) ?: return
+        relocatedByKey.getOrPut(key) { arrayListOf() }.add(book)
+    }
+    fun unindexRelocated(book: Book) {
+        val key = relocatedKeyOf(book) ?: return
+        val list = relocatedByKey[key] ?: return
+        list.remove(book)
+        if (list.isEmpty()) relocatedByKey.remove(key)
+    }
+    fun addActive(book: Book) {
+        activeBooks[book.bookUrl] = book
+        indexLocal(book)
+        indexRelocated(book)
+    }
+    fun removeActive(book: Book) {
+        activeBooks.remove(book.bookUrl)
+        unindexLocal(book)
+        unindexRelocated(book)
+    }
+    existingBooks.forEach(::addActive)
 
     fun cachedLocationStatus(bookUrl: String): LocalBookLocationStatus =
         locationStatusCache.getOrPut(bookUrl) { locationStatus(bookUrl) }
 
-    filterConflictingOnlineBooks(restoredBooks, existingBooks).forEach { restoredBook ->
+    val restoredToPlan = filterConflictingOnlineBooks(restoredBooks, existingBooks)
+    var processed = 0
+    val totalToPlan = restoredToPlan.size
+    restoredToPlan.forEach { restoredBook ->
+        processed += 1
+        onProgress(processed, totalToPlan)
         if (ignoreLocalBook && restoredBook.isLocal) return@forEach
 
         val resolution = if (restoredBook.isLocal) {
             resolveLocalBookTarget(
                 restoredBook = restoredBook,
-                activeBooks = activeBooks.values,
+                exactBook = activeBooks[restoredBook.bookUrl],
+                localBooksAt = { location ->
+                    localByLocation[location] ?: emptyList()
+                },
+                relocatedCandidatesOf = { book ->
+                    relocatedKeyOf(book)?.let { relocatedByKey[it] } ?: emptyList()
+                },
                 locationStatus = ::cachedLocationStatus,
-                normalizeLocation = normalizeLocation,
+                normalizeLocation = ::cachedNormalize,
             )
         } else {
             LocalBookResolution(restoredBook.bookUrl, emptySet())
         }
 
         resolution.duplicateBookUrls.forEach duplicateLoop@{ duplicateBookUrl ->
-            val duplicateBook = activeBooks.remove(duplicateBookUrl) ?: return@duplicateLoop
+            val duplicateBook = activeBooks[duplicateBookUrl] ?: return@duplicateLoop
             booksToUpsert.remove(duplicateBookUrl)
             if (duplicateBookUrl in existingBookUrls) {
                 booksToDelete[duplicateBookUrl] = duplicateBook
             }
+            removeActive(duplicateBook)
         }
 
         val restoredForSave = restoredBook.copy(bookUrl = resolution.targetBookUrl)
         booksToDelete.remove(restoredForSave.bookUrl)
         booksToUpsert[restoredForSave.bookUrl] = restoredForSave
-        activeBooks[restoredForSave.bookUrl] = restoredForSave
+        // 覆盖同 URL 的旧记录：先从索引里摘掉旧对象再加入新对象，避免索引里留下旧引用
+        activeBooks[restoredForSave.bookUrl]?.let(::removeActive)
+        addActive(restoredForSave)
     }
 
     val (booksToUpdate, booksToInsert) = booksToUpsert.values.partition {
@@ -80,6 +141,12 @@ internal fun planBookRestore(
         booksToDelete = booksToDelete.values.toList(),
     )
 }
+
+private data class RelocationKey(
+    val originName: String,
+    val name: String,
+    val author: String,
+)
 
 /**
  * 快照无法区分换源和另一设备独立入架。同作品已有在架副本时，只恢复已在架的 URL。
@@ -142,15 +209,14 @@ private data class LocalBookResolution(
 
 private fun resolveLocalBookTarget(
     restoredBook: Book,
-    activeBooks: Collection<Book>,
+    exactBook: Book?,
+    localBooksAt: (normalizedLocation: String) -> List<Book>,
+    relocatedCandidatesOf: (Book) -> List<Book>,
     locationStatus: (String) -> LocalBookLocationStatus,
     normalizeLocation: (String) -> String,
 ): LocalBookResolution {
-    val exactBook = activeBooks.firstOrNull { it.bookUrl == restoredBook.bookUrl }
     val restoredLocation = normalizeLocation(restoredBook.bookUrl)
-    val sameLocationBooks = activeBooks.filter {
-        it.isLocal && normalizeLocation(it.bookUrl) == restoredLocation
-    }
+    val sameLocationBooks = localBooksAt(restoredLocation)
     val hasSameLocationAlias = sameLocationBooks.any { it.bookUrl != restoredBook.bookUrl }
     if (sameLocationBooks.isNotEmpty() &&
         (locationStatus(restoredBook.bookUrl) == LocalBookLocationStatus.Available ||
@@ -171,7 +237,7 @@ private fun resolveLocalBookTarget(
         )
     }
 
-    val compatibleBooks = activeBooks.filter { it.isRelocatedCopyOf(restoredBook) }
+    val compatibleBooks = relocatedCandidatesOf(restoredBook)
     val candidateBookUrls = buildSet {
         add(restoredBook.bookUrl)
         compatibleBooks.forEach { add(it.bookUrl) }
@@ -202,15 +268,6 @@ private fun resolveLocalBookTarget(
         targetBookUrl = exactBook?.bookUrl ?: restoredBook.bookUrl,
         duplicateBookUrls = emptySet(),
     )
-}
-
-private fun Book.isRelocatedCopyOf(other: Book): Boolean {
-    return isLocal &&
-            originName.isNotBlank() &&
-            originName == other.originName &&
-            name.isNotBlank() &&
-            name == other.name &&
-            author == other.author
 }
 
 internal fun normalizeLocalBookLocation(bookUrl: String): String {
