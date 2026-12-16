@@ -19,19 +19,26 @@ internal fun <T> importInChunks(
 ) {
     val total = items.size
     var done = 0
+    onProgress(0, total)
     items.chunked(chunkSize).forEach { chunk ->
+        val chunkStart = done
         val chunkFailed = kotlin.runCatching {
-            runChunkInTransaction { chunk.forEach(importOne) }
+            runChunkInTransaction {
+                chunk.forEach { item ->
+                    importOne(item)
+                    done += 1
+                    onProgress(done, total)
+                }
+            }
         }.isFailure
         if (chunkFailed) {
+            // 整块回滚：进度退回到块起点，逐本重放并逐本上报
+            done = chunkStart
             chunk.forEach { item ->
                 kotlin.runCatching { importOne(item) }.onFailure { onImportError(item, it) }
                 done += 1
                 onProgress(done, total)
             }
-        } else {
-            done += chunk.size
-            onProgress(done, total)
         }
     }
 }
