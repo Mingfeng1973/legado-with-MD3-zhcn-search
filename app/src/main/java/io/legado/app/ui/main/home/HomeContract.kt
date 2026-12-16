@@ -29,6 +29,7 @@ data class HomeUiState(
     val isBackupLoading: Boolean = true,
     val isBackupLoadError: Boolean = false,
     val isBackupActionRunning: Boolean = false,
+    val backupProgress: HomeBackupProgress? = null,
     val activeDialog: HomeDialog? = null,
     val activeSheet: HomeSheet? = null,
 ) {
@@ -45,6 +46,13 @@ data class HomeRecentBookUi(
     val coverPath: String?,
     val chapterTitle: String?,
     val chapterProgress: Float?,
+)
+
+@Stable
+data class HomeBackupProgress(
+    val title: String,
+    val done: Int,
+    val total: Int,
 )
 
 @Stable
