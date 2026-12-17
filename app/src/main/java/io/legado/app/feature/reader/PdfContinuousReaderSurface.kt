@@ -5,7 +5,7 @@ import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -657,7 +657,12 @@ fun PdfContinuousReaderSurface(
         latestOnPageChanged(page)
     }
 
-    val decay = rememberSplineBasedDecay<Float>()
+    val decay = remember {
+        exponentialDecay<Float>(
+            frictionMultiplier = PdfContinuousGeometry.FLING_FRICTION_MULTIPLIER,
+            absVelocityThreshold = 1f,
+        )
+    }
     var pendingTap by remember { mutableStateOf<Pair<Offset, Long>?>(null) }
     var lastTapAt by remember { mutableStateOf(0L) }
 
