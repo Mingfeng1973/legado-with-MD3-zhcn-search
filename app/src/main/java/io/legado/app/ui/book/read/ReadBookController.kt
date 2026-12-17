@@ -80,6 +80,7 @@ import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setCoroutineContext
 import io.legado.app.model.analyzeRule.AnalyzeUrl.Companion.paramPattern
 import io.legado.app.model.localBook.LocalBookSemanticHtml
 import io.legado.app.help.book.isLocal
+import io.legado.app.help.book.isPdf
 import io.legado.app.model.reader.ReaderChapterInput
 import io.legado.app.receiver.NetworkChangedListener
 import io.legado.app.receiver.TimeBatteryReceiver
@@ -1288,7 +1289,8 @@ class ReadBookController(
         // Full-text search uses the exact document “display title + newline + body” when the
         // title is enabled. Resolve in that document, then map to title/body Canvas coordinates.
         val searchTitle = input.displayTitle.takeIf {
-            ReadBookConfig.titleMode != 2 || input.chapter.isVolume || input.content.textList.isEmpty()
+            !input.book.isPdf &&
+                (ReadBookConfig.titleMode != 2 || input.chapter.isVolume || input.content.textList.isEmpty())
         }
         val match = ReaderSearchMatcher.find(
             content = input.source.semanticContent,
