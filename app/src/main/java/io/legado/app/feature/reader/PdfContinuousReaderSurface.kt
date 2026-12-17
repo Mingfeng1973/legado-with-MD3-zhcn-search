@@ -5,6 +5,7 @@ import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -658,10 +659,21 @@ fun PdfContinuousReaderSurface(
         latestOnPageChanged(page)
     }
 
-    // Android's platform fling curve gives natural travel and deceleration. The
-    // earlier custom exponential decay changed the distance/time relationship and
-    // made even strong flicks stop too soon.
-    val decay = rememberSplineBasedDecay<Float>()
+    // Test panel controls both decay family and its friction. Rebuild the spec when
+    // those values change; each gesture reads the current `decay` value.
+    val tuningDecayMode = FlingTuning.decayMode
+    val tuningFriction = FlingTuning.frictionMultiplier
+    val tuningThreshold = FlingTuning.absVelocityThreshold
+    val exponentialSpec = remember(tuningFriction, tuningThreshold) {
+        exponentialDecay<Float>(
+            frictionMultiplier = tuningFriction,
+            absVelocityThreshold = tuningThreshold,
+        )
+    }
+    val splineSpec = rememberSplineBasedDecay<Float>()
+    val decay = if (tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL) {
+        exponentialSpec
+    } else splineSpec
     var pendingTap by remember { mutableStateOf<Pair<Offset, Long>?>(null) }
     var lastTapAt by remember { mutableStateOf(0L) }
 
