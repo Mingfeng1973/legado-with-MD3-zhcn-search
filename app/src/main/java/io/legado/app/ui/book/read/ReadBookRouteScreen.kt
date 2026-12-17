@@ -732,21 +732,6 @@ fun ReadBookRouteScreen(
                 readPreferences.clickActionBC,
                 readPreferences.clickActionBR,
             )
-            LaunchedEffect(isPdfBook, controller) {
-                if (!isPdfBook) return@LaunchedEffect
-                controller.composePageTurns.collect { direction ->
-                    val window = latestDisplayedReaderPageWindow
-                    if (direction == ReaderTurnDirection.NEXT) {
-                        if (ReaderPageNavigator.canTurnNext(window ?: ReaderPageWindow(), controller.hasNextComposeChapter())) {
-                            controller.completeComposePageTurn(PageDirection.NEXT)
-                        } else controller.showComposePageBoundary(direction)
-                    } else {
-                        if (ReaderPageNavigator.canTurnPrevious(window ?: ReaderPageWindow(), controller.hasPreviousComposeChapter())) {
-                            controller.completeComposePageTurn(PageDirection.PREV)
-                        } else controller.showComposePageBoundary(direction)
-                    }
-                }
-            }
             AnimatedVisibility(
                 visible = readerCanvasVisible,
                 enter = fadeIn(animationSpec = tween(400)),
@@ -777,24 +762,14 @@ fun ReadBookRouteScreen(
                             )
                         },
                         onPageChanged = controller::onComposePdfPageChanged,
+                        onPageBoundary = controller::showComposePageBoundary,
+                        externalPageTurns = controller.composePageTurns,
                         onLongPress = { targetPage, offset ->
                             controller.onImageLongPress(offset.x, offset.y, targetPage.toString())
                         },
                         onTapAction = { action ->
                             when (action) {
                                 ReaderTapAction.MENU -> controller.showComposeActionMenu()
-                                ReaderTapAction.NEXT_PAGE -> {
-                                    val window = displayedReaderPageWindow ?: ReaderPageWindow()
-                                    if (ReaderPageNavigator.canTurnNext(window, controller.hasNextComposeChapter())) {
-                                        controller.completeComposePageTurn(PageDirection.NEXT)
-                                    } else controller.showComposePageBoundary(ReaderTurnDirection.NEXT)
-                                }
-                                ReaderTapAction.PREVIOUS_PAGE -> {
-                                    val window = displayedReaderPageWindow ?: ReaderPageWindow()
-                                    if (ReaderPageNavigator.canTurnPrevious(window, controller.hasPreviousComposeChapter())) {
-                                        controller.completeComposePageTurn(PageDirection.PREV)
-                                    } else controller.showComposePageBoundary(ReaderTurnDirection.PREVIOUS)
-                                }
                                 else -> controller.onComposeTapAction(action)
                             }
                         },
