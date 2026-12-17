@@ -1541,7 +1541,14 @@ fun ReaderCanvasSurface(
                     if (scrollHitBoundary == null) {
                         // 触边界已在拖拽期间把偏移钳住，松手不再启动 fling（也不提示，
                         // 见 [reportScrollBoundary]）。
-                        val velocity = if (released) velocityTracker.calculateVelocity().y else 0f
+                        val rawVelocity = if (released) velocityTracker.calculateVelocity().y else 0f
+                        // Match the PDF canvas feel: a light flick still coasts and
+                        // decelerates over a longer tail instead of dying at lift.
+                        val velocity = if (rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f) {
+                            val magnitude = (kotlin.math.abs(rawVelocity) * 1.35f)
+                                .coerceIn(600f, 9000f)
+                            if (rawVelocity < 0f) -magnitude else magnitude
+                        } else 0f
                         pageMotionJob = animationScope.launch {
                             scrollMotionActive = true
                             try {
