@@ -410,4 +410,15 @@ class PdfContinuousGeometryTest {
         assertTrue(candidates.indexOf(1) < candidates.indexOf(4))
     }
 
+    @Test
+    fun tuningGainFloorAndCeilingApplyToBothReaders() {
+        assertEquals(0f, FlingTuning.calculate(0f, 1.8f, 900f, 12000f), 1e-3f)
+        assertEquals(900f, FlingTuning.calculate(200f, 1.8f, 900f, 12000f), 1e-3f)
+        assertEquals(1800f, FlingTuning.calculate(1000f, 1.8f, 900f, 12000f), 1e-3f)
+        assertEquals(12000f, FlingTuning.calculate(20000f, 1.8f, 900f, 12000f), 1e-3f)
+        // A ceiling lower than the floor is treated as the floor; speeds remain sane.
+        assertEquals(900f, FlingTuning.calculate(1000f, 1f, 900f, 500f), 1e-3f)
+        assertTrue(FlingTuning.TEST_PANEL_ENABLED)
+    }
+
 }
