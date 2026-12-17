@@ -44,11 +44,12 @@ class PdfContinuousGeometryTest {
 
     @Test
     fun zoomOutCentersContentOnBothAxes() {
-        val z = 0.5f
+        // 最小缩放就是整页适配屏宽，不再出现比屏幕更窄的页。
+        val z = PdfContinuousGeometry.MIN_ZOOM
         val page = PdfContinuousGeometry.pageScreenRect(0, layout, z, Offset.Zero, bounds)
-        // Content width is half the viewport, centered; content height exceeds viewport slightly.
-        assertEquals(250f, page.left, 1e-3f)
-        assertEquals(500f, page.width, 1e-3f)
+        assertEquals(0f, page.left, 1e-3f)
+        assertEquals(1000f, page.width, 1e-3f)
+        assertEquals(1f, z, 1e-3f)
     }
 
     @Test
@@ -64,7 +65,8 @@ class PdfContinuousGeometryTest {
         assertEquals(6008f, clampedBottom.y, 1e-3f)
         val lowZoom = PdfContinuousGeometry.clampScroll(Offset(5f, 5f), layout, 0.5f, bounds)
         assertEquals(0f, lowZoom.x, 1e-3f)
-        assertEquals(2f, lowZoom.y, 1e-3f)
+        assertEquals(5f, lowZoom.y, 1e-3f)
+        assertEquals(PdfContinuousGeometry.MAX_ZOOM, 6f, 1e-3f)
     }
 
     @Test
