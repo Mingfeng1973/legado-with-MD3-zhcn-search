@@ -163,6 +163,21 @@ internal class TextProjection private constructor(
         return result
     }
 
+    /**
+     * 把当前文本的 [start, endExclusive) 区间映射回原始文本范围。
+     * 简繁转换等替换会让同一原文对应多个当前字符，这里取覆盖到的最小/最大原文边界。
+     */
+    fun originRange(start: Int, endExclusive: Int): IntRange? {
+        if (start < 0 || endExclusive > length || start >= endExclusive) return null
+        var from = originLength
+        var untilExclusive = 0
+        for (i in start until endExclusive) {
+            from = minOf(from, starts[i])
+            untilExclusive = maxOf(untilExclusive, ends[i])
+        }
+        return if (from < untilExclusive) from until untilExclusive else null
+    }
+
     fun boundary(position: Int, keepDeleted: Boolean = false): Int? {
         if (position == originLength) return length
         if (ordered()) {
