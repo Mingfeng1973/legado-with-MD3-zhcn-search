@@ -383,6 +383,23 @@ fun ReadConfigScreen(
                         )
                     }
 
+                    Setting(ReadSetting.MagnifierZoom) {
+                        SliderSettingItem(
+                            title = stringResource(ReadSetting.MagnifierZoom.titleRes),
+                            description = stringResource(
+                                R.string.selection_magnifier_zoom_current,
+                                "%.1f".format(settings.selectionMagnifierZoom)
+                            ),
+                            value = settings.selectionMagnifierZoom,
+                            defaultValue = 1.6f,
+                            valueRange = 1f..4f,
+                            decimal = true,
+                            onValueChange = {
+                                onIntent(ReadConfigIntent.SelectionMagnifierZoomChanged(it))
+                            }
+                        )
+                    }
+
                 }
             }
             item(ReadSettingSection.Other.name) {
