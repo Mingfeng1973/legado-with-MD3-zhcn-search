@@ -9,6 +9,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      VERSION_TAG: v3.26.35-md3-zhcn-v33
     steps:
       - uses: actions/checkout@v5
         with:
@@ -60,7 +62,7 @@ jobs:
         id: apk
         run: |
           APK=$(find app/build/outputs/apk -name "*.apk" | head -1)
-          OUT="legado-md3-zhcn-v33.apk"
+          OUT="legado-md3-zhcn-${VERSION_TAG##*-}.apk"
           cp "$APK" "app/build/outputs/apk/$OUT"
           echo "path=app/build/outputs/apk/$OUT" >> $GITHUB_OUTPUT
           echo "APK path: $OUT"
@@ -68,8 +70,8 @@ jobs:
       - name: Publish Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.26.35-md3-zhcn-v33
-          name: "Legado MD3 定制版 v33"
+          tag_name: ${{ env.VERSION_TAG }}
+          name: "Legado MD3 定制版 ${VERSION_TAG##*-}"
           body: |
             Legado MD3 定制版，含简繁通搜、注释对照抽屉、EPUB图片大小写修复等改动。
 
