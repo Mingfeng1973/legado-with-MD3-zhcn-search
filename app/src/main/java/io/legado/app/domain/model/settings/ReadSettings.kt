@@ -50,6 +50,8 @@ data class ReadSettings(
     val readingAnchorEnabled: Boolean = true,
     val readAloudDetachReminderEnabled: Boolean = false,
     val selectText: Boolean = true,
+    /** 文字选择放大镜倍率：窗口显示原文的多少倍。 */
+    val selectionMagnifierZoom: Float = 1.6f,
     val noAnimScrollPage: Boolean = false,
     val clickImgWay: String = "2",
     val optimizeRender: Boolean = false,
