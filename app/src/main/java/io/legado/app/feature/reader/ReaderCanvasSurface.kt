@@ -1565,7 +1565,7 @@ fun ReaderCanvasSurface(
                         // Match the PDF canvas feel: a light flick still coasts and
                         // decelerates over a longer tail instead of dying at lift.
                         val velocity = if (rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f) {
-                            val magnitude = (kotlin.math.abs(rawVelocity) * 1.1f)
+                            val magnitude = (kotlin.math.abs(rawVelocity) * 1.8f)
                                 .coerceIn(500f, 7400f)
                             if (rawVelocity < 0f) -magnitude else magnitude
                         } else 0f
