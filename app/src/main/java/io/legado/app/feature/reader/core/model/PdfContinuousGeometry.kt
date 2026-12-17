@@ -19,11 +19,17 @@ object PdfContinuousGeometry {
     /** Pages prefetched on each side of the visible range to hide render latency. */
     const val PREFETCH_EXTRA_PAGES = 3
     /** A light flick should still coast a useful distance: amplify raw lift velocity. */
-    const val FLING_VELOCITY_GAIN = 1.5f
+    const val FLING_VELOCITY_GAIN = 1.23f
     /** Minimum coast start speed for a real drag release, in px/s. */
-    const val MIN_FLING_SPEED = 900f
+    const val MIN_FLING_SPEED = 740f
     /** Upper bound on amplified coast speed, in px/s. */
-    const val MAX_FLING_SPEED = 10500f
+    const val MAX_FLING_SPEED = 8600f
+    /**
+     * Friction multiplier for exponential decay. Lower friction gives a gentler stop;
+     * pair it with proportionally lower [flingSpeed] so distance stays similar while
+     * the tail lasts longer.
+     */
+    const val FLING_FRICTION_MULTIPLIER = 0.82f
     /** Reading focus line: 25% into the viewport from the content top edge. */
     const val READING_LINE_FRACTION = 0.25f
 
