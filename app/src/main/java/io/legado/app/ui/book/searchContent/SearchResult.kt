@@ -7,6 +7,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import io.legado.app.utils.ChineseUtils
 
 data class SearchResult(
     val bookUrl: String = "",
@@ -79,14 +80,7 @@ data class SearchResult(
         // 也标成命中，看起来像"搜到了没搜到的东西"。
         query.isEmpty() || resultText.isEmpty() -> emptyList()
 
-        else -> buildList {
-            var searchStart = 0
-            while (searchStart <= resultText.length - query.length) {
-                val start = resultText.indexOf(query, searchStart)
-                if (start == -1) break
-                add(start to query.length)
-                searchStart = start + query.length
-            }
-        }
+        else -> ChineseUtils.findVariantRanges(resultText, query)
+            .map { it.start to (it.endExclusive - it.start) }
     }
 }
