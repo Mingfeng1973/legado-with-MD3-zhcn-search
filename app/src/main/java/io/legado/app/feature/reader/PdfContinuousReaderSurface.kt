@@ -264,20 +264,20 @@ fun PdfContinuousReaderSurface(
 
     // Automatic page turns follow the host's existing reader policy. While zoomed the page
     // stays still so the enlarged area can be read; the menu can stop auto read at any time.
-    val autoLayout by rememberUpdatedState(layout)
-    val autoSafeBounds by rememberUpdatedState(safeBounds)
-    val autoZoom by rememberUpdatedState(zoom)
-    val autoScroll by rememberUpdatedState(scroll)
+    // derivedStateOf reads scroll/zoom only when the auto-reader loop asks; using
+    // rememberUpdatedState(zoom/scroll) here would subscribe composition to every frame.
+    val autoZoom = remember { derivedStateOf { zoom } }
+    val autoScroll = remember { derivedStateOf { scroll } }
     LaunchedEffect(autoPageActive, autoPagePaused, autoReadSpeedSeconds, layout, safeBounds) {
         if (!autoPageActive || autoPagePaused) return@LaunchedEffect
         val duration = ReaderAutoPagePolicy.pageDurationMillis(autoReadSpeedSeconds)
         while (true) {
             delay(duration)
             val current = PdfContinuousGeometry.currentPage(
-                autoLayout, autoZoom, autoScroll, autoSafeBounds,
+                layout, autoZoom.value, autoScroll.value, safeBounds,
             ) ?: continue
-            if (autoZoom > 1f + 0.02f) continue
-            if (current >= autoLayout.pageCount - 1 || !latestCanAutoPageTurn()) {
+            if (autoZoom.value > 1f + 0.02f) continue
+            if (current >= layout.pageCount - 1 || !latestCanAutoPageTurn()) {
                 latestAutoPageStop()
                 break
             }
@@ -407,8 +407,10 @@ fun PdfContinuousReaderSurface(
             .semantics { contentDescription = surfaceDescription }
             .pointerInput(book.bookUrl, layout, safeBounds) {
                 awaitEachGesture {
-                    flingJob?.cancel()
+                    // wait for the next real press; awaitFirstDown returns at the end of the
+                    // previous gesture, so stopping the fling here would kill inertia at lift.
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    flingJob?.cancel()
                     latestOnInteraction()
                     pendingTap = null
                     val nowAtDown = System.currentTimeMillis()
