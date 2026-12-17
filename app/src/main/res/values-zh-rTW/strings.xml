@@ -3202,4 +3202,6 @@
     <string name="selection_magnifier_zoom">放大鏡倍率</string>
     <string name="selection_magnifier_zoom_summary">拖曳文字選取把手時放大鏡的放大倍率</string>
     <string name="selection_magnifier_zoom_current">目前 %1$s 倍</string>
+    <string name="pdf_zoom_failed">無法渲染這個 PDF 頁面</string>
+    <string name="pdf_zoom_hint">雙指縮放，單指拖曳平移，雙擊放大</string>
 </resources>
