@@ -12,7 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -287,12 +287,9 @@ fun ReaderCanvasSurface(
     var googleCurlReady by remember { mutableStateOf(false) }
     val curlDensity = LocalDensity.current.density
     val hapticFeedback = LocalHapticFeedback.current
-    // The scroll canvas uses a slightly lower friction than the paged fling
-    // animations: light flicks stop more gently; matching lower start speed keeps
-    // travel distance bounded.
-    val scrollDecay = remember {
-        exponentialDecay<Float>(frictionMultiplier = 0.82f, absVelocityThreshold = 1f)
-    }
+    // Use the same platform fling curve as the rest of the reader; custom
+    // exponential decay shortened the travel too much.
+    val scrollDecay = rememberSplineBasedDecay<Float>()
     var displayOffset by remember { mutableFloatStateOf(0f) }
     var transition by remember { mutableStateOf(ReaderPageTransition()) }
     // 换页分支的判定只依赖低频状态：`transition` 每帧都会因 `offsetPx` 变化而失效，
@@ -1566,7 +1563,7 @@ fun ReaderCanvasSurface(
                         // decelerates over a longer tail instead of dying at lift.
                         val velocity = if (rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f) {
                             val magnitude = (kotlin.math.abs(rawVelocity) * 1.8f)
-                                .coerceIn(500f, 7400f)
+                                .coerceIn(900f, 11000f)
                             if (rawVelocity < 0f) -magnitude else magnitude
                         } else 0f
                         pageMotionJob = animationScope.launch {
