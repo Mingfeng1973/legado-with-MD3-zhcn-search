@@ -793,9 +793,10 @@ fun PdfContinuousReaderSurface(
                                         val vector = tracker.calculateVelocity().let {
                                             Offset(it.x, it.y)
                                         }
-                                        val speed = vector.getDistance()
-                                        if (speed > 1f) {
-                                            val unit = vector / speed
+                                        val rawSpeed = vector.getDistance()
+                                        val speed = PdfContinuousGeometry.flingSpeed(rawSpeed)
+                                        if (speed > 0f) {
+                                            val unit = vector / rawSpeed
                                             motionJob.value = animationScope.launch {
                                                 try {
                                                     var lastValue = 0f
