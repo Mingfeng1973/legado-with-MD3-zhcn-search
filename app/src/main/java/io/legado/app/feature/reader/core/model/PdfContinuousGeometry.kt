@@ -16,6 +16,8 @@ object PdfContinuousGeometry {
     const val DEFAULT_PAGE_ASPECT = 1.4142135f
     const val PAGE_GAP_PX = 2f
     const val DETAIL_OVERSCAN = 0.15f
+    /** Pages prefetched on each side of the visible range to hide render latency. */
+    const val PREFETCH_EXTRA_PAGES = 2
     /** Reading focus line: 25% into the viewport from the content top edge. */
     const val READING_LINE_FRACTION = 0.25f
 
@@ -209,6 +211,36 @@ object PdfContinuousGeometry {
         val from = (first - extraPages.coerceAtLeast(0)).coerceAtLeast(0)
         val to = (last + extraPages.coerceAtLeast(0)).coerceAtMost(layout.pageCount - 1)
         return from..to
+    }
+
+    /**
+     * Missing pages in the prefetch window ordered for rendering:
+     * visible pages first, then nearest to the current reading page. Cached pages are
+     * excluded. A stable render loop can call this after every finished page so rapid
+     * scrolling changes the target instead of cancelling the page already being drawn.
+     */
+    fun prefetchCandidates(
+        layout: Layout,
+        zoom: Float,
+        scroll: Offset,
+        bounds: Rect,
+        cached: Set<Int>,
+        extraPages: Int = PREFETCH_EXTRA_PAGES,
+    ): List<Int> {
+        if (layout.pageCount == 0 || bounds.width <= 0f || bounds.height <= 0f) {
+            return emptyList()
+        }
+        val visible = visiblePages(layout, zoom, scroll, bounds)
+        val window = visiblePages(layout, zoom, scroll, bounds, extraPages = extraPages)
+        if (window.isEmpty()) return emptyList()
+        val focus = currentPage(layout, zoom, scroll, bounds) ?: visible.firstOrNull() ?: 0
+        return window.filter { it !in cached }.sortedWith(
+            compareBy<Int>(
+                { if (visible.isEmpty() || it in visible) 0 else 1 },
+                { kotlin.math.abs(it - focus) },
+                { it },
+            )
+        )
     }
 
     /** Page containing or nearest to a screen point; gaps resolve to the closer page. */
