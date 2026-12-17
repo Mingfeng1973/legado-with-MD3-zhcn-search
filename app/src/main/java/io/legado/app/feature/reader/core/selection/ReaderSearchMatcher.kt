@@ -1,6 +1,7 @@
 package io.legado.app.feature.reader.core.selection
 
 import io.legado.app.utils.RegexDeadlineSequence
+import io.legado.app.utils.ChineseUtils
 import io.legado.app.feature.reader.core.semantic.ReaderSemanticLocation
 
 private const val REGEX_MATCH_TIMEOUT_MILLIS = 500L
@@ -60,13 +61,9 @@ object ReaderSearchMatcher {
                     ?.let { it.range.first to (it.range.last + 1 - it.range.first) }
             }.getOrNull()
         }
-        var index = content.indexOf(query)
-        var remaining = occurrence
-        while (index >= 0 && remaining > 0) {
-            index = content.indexOf(query, index + query.length)
-            remaining -= 1
-        }
-        return index.takeIf { it >= 0 }?.let { it to query.length }
+        return ChineseUtils.findVariantRanges(content, query)
+            .getOrNull(occurrence)
+            ?.let { it.start to (it.endExclusive - it.start) }
     }
 
     private fun resolveByDirectIndex(
@@ -90,7 +87,10 @@ object ReaderSearchMatcher {
             }.getOrDefault(false)
         } else {
             // 检索层用大小写敏感的 indexOf，这里必须一致，否则会把不同大小写的同词当成命中。
-            searchContent.regionMatches(directIndex, query, 0, query.length, ignoreCase = false)
+            searchContent.regionMatches(directIndex, query, 0, query.length, ignoreCase = false) ||
+                ChineseUtils.findVariantRanges(searchContent, query).any {
+                    it.start == directIndex && it.endExclusive == directIndex + directLength
+                }
         }
         if (!sameText) return null
         return matchAt(directIndex, directLength, titlePrefixLength)
