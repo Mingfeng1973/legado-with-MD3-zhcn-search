@@ -64,6 +64,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -72,8 +74,8 @@ private const val TAP_SLOP_PX = 12f
 private const val DOUBLE_TAP_INTERVAL_MS = 320L
 private const val BASE_RENDER_SCALE = 1f
 private const val DETAIL_RENDER_SCALE = 1.25f
-private const val MAX_CACHED_BASE_PAGES = 6
-private const val MAX_VISIBLE_CACHED_PAGES = 12
+private const val MIN_BASE_CACHE_BUDGET_BYTES = 32L * 1024 * 1024
+private const val MAX_BASE_CACHE_BUDGET_BYTES = 64L * 1024 * 1024
 
 private data class ContinuousPdfTile(
     val bitmap: Bitmap,
@@ -156,6 +158,14 @@ fun PdfContinuousReaderSurface(
     // Owned by the composition (main thread). Bitmaps are only added/removed on main; IO
     // returns a finished bitmap and cancellation recycles it instead of mutating the cache.
     val baseCache = remember(book.bookUrl) { mutableMapOf<Int, Bitmap>() }
+    val baseCacheBudgetBytes = remember(book.bookUrl) {
+        // Keep enough full-width pages to cover the visible range plus several prefetched
+        // pages, without taking a fixed large share of a small device heap.
+        (Runtime.getRuntime().maxMemory() / 8L).coerceIn(
+            MIN_BASE_CACHE_BUDGET_BYTES,
+            MAX_BASE_CACHE_BUDGET_BYTES,
+        )
+    }
     var detailTile by remember(book.bookUrl) { mutableStateOf<ContinuousPdfTile?>(null) }
 
     LaunchedEffect(book.bookUrl) {
@@ -273,11 +283,6 @@ fun PdfContinuousReaderSurface(
         }
     }
 
-    val visibleWindow by remember(layout, safeBounds) {
-        derivedStateOf {
-            PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds, extraPages = 1)
-        }
-    }
     // Rotation / inset changes alter page widths and heights. Preserve the page point at
     // the reading line instead of keeping raw scroll pixels from the old layout.
     var drawnLayout by remember(book.bookUrl) { mutableStateOf<PdfContinuousGeometry.Layout?>(null) }
@@ -395,74 +400,96 @@ fun PdfContinuousReaderSurface(
         }
     }
 
-    // Base page bitmaps for the nearby window. Render one page per effect launch so the
-    // first finished page appears immediately; baseTick then starts the next missing page.
-    // The effect is keyed by the integer page range, not per-frame scroll, so dragging
-    // never waits for native rendering.
-    LaunchedEffect(renderer, layout, visibleWindow, baseTick, anchorReady) {
+    // Persistent prefetch worker: stays alive while scrolling so crossing a page boundary
+    // does not cancel the in-flight native render. It renders one page at a time in
+    // visible-first / nearest-first order, keeping several pages ahead of the gesture.
+    LaunchedEffect(renderer, layout, safeBounds, anchorReady) {
         val current = renderer ?: return@LaunchedEffect
-        if (safeBounds.width > 0f && cacheWidthPx != safeBounds.width) {
+        if (safeBounds.width <= 0f || safeBounds.height <= 0f) return@LaunchedEffect
+        if (cacheWidthPx != safeBounds.width) {
             baseCache.values.forEach { runCatching { it.recycle() } }
             baseCache.clear()
             detailTile?.bitmap?.let { runCatching { it.recycle() } }
             detailTile = null
             cacheWidthPx = safeBounds.width
             baseTick++
-            return@LaunchedEffect
         }
-        if (!anchorReady || visibleWindow.isEmpty() ||
-            safeBounds.width <= 0f || safeBounds.height <= 0f
-        ) {
-            return@LaunchedEffect
-        }
-        val index = visibleWindow.firstOrNull { it !in baseCache } ?: return@LaunchedEffect
-        val storedSize = pageSizes.getOrNull(index)?.takeIf {
-            it.width > 0f && it.height > 0f
-        }
-        val size = storedSize ?: withContext(Dispatchers.IO) {
-            runCatching { current.pageSize(index) }.getOrNull()
-        }
-        if (size == null || size.width <= 0f || size.height <= 0f) {
-            failed = true
-            delay(500)
-            baseTick++
-            return@LaunchedEffect
-        }
-        if (storedSize == null) {
-            val updatedSizes = pageSizes.copyOf()
-            updatedSizes[index] = size
-            pageSizes = updatedSizes
-            val updatedAspects = aspects.copyOf()
-            if (index in updatedAspects.indices) {
-                updatedAspects[index] = size.height / size.width
-                aspects = updatedAspects
+        if (!anchorReady) return@LaunchedEffect
+        val prefetchExtra = PdfContinuousGeometry.PREFETCH_EXTRA_PAGES
+        // Keep high-frequency scroll/zoom reads out of composition. The worker snapshots
+        // the current geometry when it is ready to schedule the next page.
+        while (currentCoroutineContext().isActive) {
+            val zoomNow = zoom
+            val scrollNow = scroll
+            val candidates = PdfContinuousGeometry.prefetchCandidates(
+                layout = layout,
+                zoom = zoomNow,
+                scroll = scrollNow,
+                bounds = safeBounds,
+                cached = baseCache.keys,
+                extraPages = prefetchExtra,
+            )
+            if (candidates.isEmpty()) {
+                // Wait for a page boundary to enter the prefetch window instead of waking
+                // on every scroll pixel. A changed visible range releases this wait.
+                snapshotFlow {
+                    val window = PdfContinuousGeometry.visiblePages(
+                        layout, zoom, scroll, safeBounds, extraPages = prefetchExtra,
+                    )
+                    if (window.any { it !in baseCache }) window else null
+                }.filterNotNull().first()
+                continue
             }
-            return@LaunchedEffect
-        }
-        val pageWidth = (safeBounds.width * BASE_RENDER_SCALE).roundToInt().coerceAtLeast(1)
-        val pageHeight = (size.height / size.width * pageWidth).roundToInt().coerceAtLeast(1)
-        val bitmap = renderRegionSafely(
-            renderer = current,
-            pageIndex = index,
-            region = RectF(0f, 0f, size.width, size.height),
-            outWidth = pageWidth,
-            outHeight = pageHeight,
-        )
-        if (bitmap == null) {
-            failed = true
-            delay(500)
+            val index = candidates.first()
+            val storedSize = pageSizes.getOrNull(index)?.takeIf {
+                it.width > 0f && it.height > 0f
+            }
+            val size = storedSize ?: withContext(Dispatchers.IO) {
+                runCatching { current.pageSize(index) }.getOrNull()
+            }
+            if (size == null || size.width <= 0f || size.height <= 0f) {
+                failed = true
+                delay(500)
+                continue
+            }
+            if (storedSize == null) {
+                val updatedSizes = pageSizes.copyOf()
+                updatedSizes[index] = size
+                pageSizes = updatedSizes
+                val updatedAspects = aspects.copyOf()
+                if (index in updatedAspects.indices) {
+                    updatedAspects[index] = size.height / size.width
+                    aspects = updatedAspects
+                }
+                continue
+            }
+            val pageWidth = (safeBounds.width * BASE_RENDER_SCALE).roundToInt().coerceAtLeast(1)
+            val pageHeight = (size.height / size.width * pageWidth).roundToInt().coerceAtLeast(1)
+            val bitmap = renderRegionSafely(
+                renderer = current,
+                pageIndex = index,
+                region = RectF(0f, 0f, size.width, size.height),
+                outWidth = pageWidth,
+                outHeight = pageHeight,
+            )
+            if (bitmap == null) {
+                failed = true
+                delay(500)
+                continue
+            }
+            failed = false
+            if (index !in baseCache) baseCache[index] = bitmap else bitmap.recycle()
+            val visible = PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds)
+            val focus = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds)
+                ?: visible.firstOrNull() ?: index
+            trimBaseCache(
+                cache = baseCache,
+                visible = visible,
+                focus = focus,
+                budgetBytes = baseCacheBudgetBytes,
+            )
             baseTick++
-            return@LaunchedEffect
         }
-        failed = false
-        if (index !in baseCache) baseCache[index] = bitmap else bitmap.recycle()
-        val protectedPages = visibleWindow.toSet()
-        val cacheLimit = maxOf(MAX_CACHED_BASE_PAGES, minOf(protectedPages.size, MAX_VISIBLE_CACHED_PAGES))
-        while (baseCache.size > cacheLimit) {
-            val victim = baseCache.keys.firstOrNull { it !in protectedPages } ?: break
-            baseCache.remove(victim)?.let { runCatching { it.recycle() } }
-        }
-        baseTick++
     }
 
     // High-resolution detail tile for the visible part of the centered page. Keyed by
@@ -750,6 +777,32 @@ fun PdfContinuousReaderSurface(
         } else if (!failed && baseCache.isEmpty() && detailTile == null) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
+    }
+}
+
+/**
+ * Recycle pages farthest from the current reading focus when the base bitmap cache grows
+ * past its byte budget. Currently visible pages are protected so the screen never loses
+ * a page that is on screen merely to make room for a distant prefetch.
+ */
+private fun trimBaseCache(
+    cache: MutableMap<Int, Bitmap>,
+    visible: IntRange,
+    focus: Int,
+    budgetBytes: Long,
+) {
+    var totalBytes = cache.values.sumOf { bitmap ->
+        if (bitmap.isRecycled) 0L else bitmap.allocationByteCount.toLong()
+    }
+    if (totalBytes <= budgetBytes) return
+    val victims = cache.keys
+        .filter { it !in visible }
+        .sortedByDescending { kotlin.math.abs(it - focus) }
+    for (key in victims) {
+        if (totalBytes <= budgetBytes) break
+        val bitmap = cache.remove(key) ?: continue
+        totalBytes -= if (bitmap.isRecycled) 0L else bitmap.allocationByteCount.toLong()
+        runCatching { bitmap.recycle() }
     }
 }
 
