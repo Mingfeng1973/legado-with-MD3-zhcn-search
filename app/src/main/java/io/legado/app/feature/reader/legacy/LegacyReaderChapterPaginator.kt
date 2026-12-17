@@ -28,6 +28,7 @@ import io.legado.app.feature.reader.platform.ReaderAndroidPaginationStyle
 import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.book.BookContent
+import io.legado.app.help.book.isPdf
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.model.ImageProvider
@@ -149,7 +150,11 @@ object LegacyReaderChapterPaginator {
         val tracing = ReaderPerfTrace.isEnabled()
         val preparationStartNs = if (tracing) System.nanoTime() else 0L
         val measureMetrics = if (tracing) ReaderChapterMeasureMetrics(System::nanoTime) else null
-        val bookImageStyle = book.getImageStyle()?.uppercase()
+        val bookImageStyle = if (book.isPdf) {
+            Book.imgStyleSingle
+        } else {
+            book.getImageStyle()?.uppercase()
+        }
         val imageLayoutMode = when (bookImageStyle) {
             Book.imgStyleText -> ReaderImageLayoutMode.INLINE
             Book.imgStyleFull -> ReaderImageLayoutMode.FULL_WIDTH
@@ -163,8 +168,9 @@ object LegacyReaderChapterPaginator {
             else -> null
         }
         val singleImage = imageLayoutMode == ReaderImageLayoutMode.SINGLE_PAGE
+        val showTitle = titleMode != 2 || chapter.isVolume || content.textList.isEmpty()
         val layoutSource = source.withTitleVisibility(
-            titleMode != 2 || chapter.isVolume || content.textList.isEmpty(),
+            if (book.isPdf) false else showTitle,
             paginationStyle.titleSegmentation,
         )
         val styleRanges = LegacyReaderStyleRangeMapper.map(
@@ -266,7 +272,7 @@ object LegacyReaderChapterPaginator {
         val paginationConfig = ReaderPaginationConfig(
             chapterIndex = chapter.index,
             chapterTitle = displayTitle,
-            columnCount = paginationStyle.columnCount(viewportWidthPx, viewportHeightPx),
+            columnCount = if (book.isPdf) 1 else paginationStyle.columnCount(viewportWidthPx, viewportHeightPx),
             viewportWidthPx = viewportWidthPx,
             viewportHeightPx = viewportHeightPx,
             paddingLeftPx = (paginationStyle.paddingLeftPx + contentPaddingLeftPx).toFloat(),
