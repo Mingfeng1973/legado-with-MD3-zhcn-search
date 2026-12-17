@@ -218,6 +218,7 @@ fun ReaderCanvasSurface(
     backgroundRevision: Long,
     backgroundImageAlpha: Float,
     selectionColor: Color,
+    selectionMagnifierZoom: Float = 1.6f,
     selectionPreviewStyle: TextProcessStyle? = null,
     textAccentColor: Color,
     autoPageIndicatorColor: Color,
@@ -2047,6 +2048,7 @@ fun ReaderCanvasSurface(
             transitionMode = transitionMode,
             scrollOffset = { scrollOffset },
             selectionColor = selectionColor,
+            selectionMagnifierZoom = selectionMagnifierZoom,
             textAccentColor = textAccentColor,
             activeSelection = textSelection,
             selectionPreviewStyle = selectionPreviewStyle,
@@ -4150,6 +4152,7 @@ private fun SelectionMagnifierWindow(
     transitionMode: ReaderTransitionMode,
     scrollOffset: () -> Float,
     selectionColor: Color,
+    selectionMagnifierZoom: Float = 1.6f,
     textAccentColor: Color,
     activeSelection: ReaderSelection?,
     selectionPreviewStyle: TextProcessStyle?,
@@ -4170,7 +4173,7 @@ private fun SelectionMagnifierWindow(
     val density = LocalDensity.current
     val winW = with(density) { 300.dp.toPx() }
     val winH = with(density) { 100.dp.toPx() }
-    val zoom = 1.6f // 放大窗字号为原文的 80%（v24 是 2f）
+    val zoom = selectionMagnifierZoom.coerceIn(1f, 4f)
 
     // 绘制数据缓存：同一页只构建一次（含合并绘制 run），拖动时不再逐帧重建
     val dataCache = remember { ScrollPageDrawCache(4) }
