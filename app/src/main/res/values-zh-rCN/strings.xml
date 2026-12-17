@@ -4124,4 +4124,6 @@
     <string name="selection_magnifier_zoom_summary">拖动文字选择手柄时放大镜的放大倍率</string>
     <string name="selection_magnifier_zoom_current">当前 %1$s 倍</string>
     <string name="annotation_search_position">位置 %1$d%%</string>
+    <string name="pdf_zoom_failed">无法渲染这个 PDF 页面</string>
+    <string name="pdf_zoom_hint">双指缩放，单指拖动平移，双击放大</string>
 </resources>
