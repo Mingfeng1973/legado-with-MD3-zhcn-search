@@ -3194,4 +3194,7 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="selection_magnifier_zoom">放大鏡倍率</string>
+    <string name="selection_magnifier_zoom_summary">拖曳文字選取把手時放大鏡的放大倍率</string>
+    <string name="selection_magnifier_zoom_current">目前 %1$s 倍</string>
 </resources>
