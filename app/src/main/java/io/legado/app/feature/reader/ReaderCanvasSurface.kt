@@ -161,6 +161,7 @@ import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
 import io.legado.app.feature.reader.core.transition.ReaderProgrammaticTurnPolicy
 import io.legado.app.feature.reader.core.transition.ReaderScrollCrossing
 import io.legado.app.feature.reader.core.transition.ReaderScrollPolicy
+import io.legado.app.feature.reader.core.model.FlingTuning
 import io.legado.app.feature.reader.core.transition.ReaderScrollResult
 import io.legado.app.feature.reader.core.transition.ReaderTransitionDecision
 import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
@@ -1562,8 +1563,7 @@ fun ReaderCanvasSurface(
                         // Match the PDF canvas feel: a light flick still coasts and
                         // decelerates over a longer tail instead of dying at lift.
                         val velocity = if (rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f) {
-                            val magnitude = (kotlin.math.abs(rawVelocity) * 1.8f)
-                                .coerceIn(900f, 11000f)
+                            val magnitude = FlingTuning.tunedSpeed(kotlin.math.abs(rawVelocity))
                             if (rawVelocity < 0f) -magnitude else magnitude
                         } else 0f
                         pageMotionJob = animationScope.launch {
