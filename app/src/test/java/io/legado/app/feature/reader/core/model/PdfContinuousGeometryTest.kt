@@ -248,4 +248,63 @@ class PdfContinuousGeometryTest {
         assertEquals(2, PdfContinuousGeometry.currentPage(layout, 1f, last, bounds))
     }
 
+    @Test
+    fun neighborPageTargetsStayWithinDocument() {
+        val next = PdfContinuousGeometry.scrollForPageTop(1, layout, 1f, bounds)
+        assertEquals(1502f, next.y, 1e-3f)
+        val previous = PdfContinuousGeometry.scrollForPageTop(0, layout, 1f, bounds)
+        assertEquals(0f, previous.y, 1e-3f)
+        val last = PdfContinuousGeometry.scrollForPageTop(2, layout, 1f, bounds)
+        val atLast = PdfContinuousGeometry.currentPage(layout, 1f, last, bounds)
+        assertEquals(layout.pageCount - 1, atLast)
+        assertEquals(layout.pageCount - 1, PdfContinuousGeometry.pageAtScreenPoint(
+            Offset(500f, 1000f), layout, 1f, last, bounds,
+        ))
+    }
+
+    @Test
+    fun rotationPreservesPageFractionAtReadingLine() {
+        val oldBounds = Rect(0f, 0f, 800f, 1600f)
+        val newBounds = Rect(0f, 0f, 1600f, 800f)
+        val oldLayout = PdfContinuousGeometry.layout(floatArrayOf(1.5f, 1.5f, 1.5f), oldBounds.width)
+        val newLayout = PdfContinuousGeometry.layout(floatArrayOf(1.5f, 1.5f, 1.5f), newBounds.width)
+        val oldLineY = oldBounds.top + oldBounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
+        val oldScroll = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = PdfContinuousGeometry.VerticalAnchor(1, 0.4f),
+            screenY = oldLineY,
+            layout = oldLayout,
+            zoom = 1f,
+            bounds = oldBounds,
+            preservedScrollX = 0f,
+        )
+        val anchor = PdfContinuousGeometry.verticalAnchorAt(
+            oldLineY, oldLayout, 1f, oldScroll, oldBounds,
+        )!!
+        val newLineY = newBounds.top + newBounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
+        val newScroll = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = anchor,
+            screenY = newLineY,
+            layout = newLayout,
+            zoom = 1f,
+            bounds = newBounds,
+            preservedScrollX = 0f,
+        )
+        val restored = PdfContinuousGeometry.verticalAnchorAt(
+            newLineY, newLayout, 1f, newScroll, newBounds,
+        )!!
+        assertEquals(1, restored.pageIndex)
+        assertEquals(0.4f, restored.pageFraction, 1e-3f)
+        assertEquals(1, PdfContinuousGeometry.currentPage(newLayout, 1f, newScroll, newBounds))
+    }
+
+    @Test
+    fun minimumZoomNeverMakesPageNarrowerThanViewport() {
+        val rect = PdfContinuousGeometry.pageScreenRect(
+            0, layout, PdfContinuousGeometry.MIN_ZOOM, Offset.Zero, bounds,
+        )
+        assertEquals(bounds.width, rect.width, 1e-3f)
+        assertEquals(PdfContinuousGeometry.MAX_ZOOM, 6f, 1e-3f)
+        assertTrue(PdfContinuousGeometry.MAX_ZOOM > PdfContinuousGeometry.DOUBLE_TAP_ZOOM)
+    }
+
 }
