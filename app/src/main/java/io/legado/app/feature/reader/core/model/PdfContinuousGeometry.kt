@@ -18,6 +18,12 @@ object PdfContinuousGeometry {
     const val DETAIL_OVERSCAN = 0.15f
     /** Pages prefetched on each side of the visible range to hide render latency. */
     const val PREFETCH_EXTRA_PAGES = 3
+    /** A light flick should still coast a useful distance: amplify raw lift velocity. */
+    const val FLING_VELOCITY_GAIN = 2f
+    /** Minimum coast start speed for a real drag release, in px/s. */
+    const val MIN_FLING_SPEED = 1200f
+    /** Upper bound on amplified coast speed, in px/s. */
+    const val MAX_FLING_SPEED = 14000f
     /** Reading focus line: 25% into the viewport from the content top edge. */
     const val READING_LINE_FRACTION = 0.25f
 
@@ -70,6 +76,16 @@ object PdfContinuousGeometry {
             scroll.x.coerceIn(0f, max.x),
             scroll.y.coerceIn(0f, max.y),
         )
+    }
+
+    /**
+     * Initial coast speed after lifting the finger. A light flick yields a low raw speed
+     * and otherwise dies almost immediately, so apply a small gain and a floor while
+     * keeping an upper bound to avoid runaway flings.
+     */
+    fun flingSpeed(rawSpeed: Float): Float {
+        if (!rawSpeed.isFinite() || rawSpeed <= 1f) return 0f
+        return (rawSpeed * FLING_VELOCITY_GAIN).coerceIn(MIN_FLING_SPEED, MAX_FLING_SPEED)
     }
 
     /** Screen position of the page column's top-left corner; centered when it fits the axis. */
