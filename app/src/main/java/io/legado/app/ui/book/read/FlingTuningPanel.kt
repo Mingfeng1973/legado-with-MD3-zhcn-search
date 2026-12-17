@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +50,9 @@ fun FlingTuningPanel() {
     var gainDraft by remember { mutableFloatStateOf(FlingTuning.gain) }
     var minDraft by remember { mutableFloatStateOf(FlingTuning.minSpeed) }
     var maxDraft by remember { mutableFloatStateOf(FlingTuning.maxSpeed) }
+    var decayDraft by remember { mutableIntStateOf(FlingTuning.decayMode) }
+    var frictionDraft by remember { mutableFloatStateOf(FlingTuning.frictionMultiplier) }
+    var thresholdDraft by remember { mutableFloatStateOf(FlingTuning.absVelocityThreshold) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val maxWidth = constraints.maxWidth.toFloat()
         val maxHeight = constraints.maxHeight.toFloat()
@@ -102,6 +106,47 @@ fun FlingTuningPanel() {
                     onValueChange = { maxDraft = it },
                     onFinished = { FlingTuning.maxSpeed = maxDraft },
                 )
+                Row(
+                    modifier = Modifier.padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppText("衰减方式", color = Color.White, fontSize = 12.sp)
+                    Box(Modifier.weight(1f))
+                    AppText(
+                        if (decayDraft == FlingTuning.DECAY_EXPONENTIAL) "指数（可调摩擦）" else "系统",
+                        color = Color(0xFF9AD7FF),
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clickable {
+                                val next = if (decayDraft == FlingTuning.DECAY_EXPONENTIAL) {
+                                    FlingTuning.DECAY_SPLINE
+                                } else {
+                                    FlingTuning.DECAY_EXPONENTIAL
+                                }
+                                decayDraft = next
+                                FlingTuning.decayMode = next
+                            }
+                            .padding(4.dp),
+                    )
+                }
+                if (decayDraft == FlingTuning.DECAY_EXPONENTIAL) {
+                    ParameterSlider(
+                        label = "指数摩擦",
+                        value = frictionDraft,
+                        range = FlingTuning.MIN_FRICTION..FlingTuning.MAX_FRICTION,
+                        display = "%.2f".format(frictionDraft),
+                        onValueChange = { frictionDraft = it },
+                        onFinished = { FlingTuning.frictionMultiplier = frictionDraft },
+                    )
+                    ParameterSlider(
+                        label = "停止阈值",
+                        value = thresholdDraft,
+                        range = FlingTuning.MIN_THRESHOLD..FlingTuning.MAX_THRESHOLD,
+                        display = "%.1f px/s".format(thresholdDraft),
+                        onValueChange = { thresholdDraft = it },
+                        onFinished = { FlingTuning.absVelocityThreshold = thresholdDraft },
+                    )
+                }
                 AppText(
                     "恢复默认",
                     color = Color(0xFFFFC66D),
@@ -111,6 +156,9 @@ fun FlingTuningPanel() {
                             gainDraft = FlingTuning.gain
                             minDraft = FlingTuning.minSpeed
                             maxDraft = FlingTuning.maxSpeed
+                            decayDraft = FlingTuning.decayMode
+                            frictionDraft = FlingTuning.frictionMultiplier
+                            thresholdDraft = FlingTuning.absVelocityThreshold
                         }
                         .padding(top = 6.dp, bottom = 2.dp),
                 )
