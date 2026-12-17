@@ -19,11 +19,11 @@ object PdfContinuousGeometry {
     /** Pages prefetched on each side of the visible range to hide render latency. */
     const val PREFETCH_EXTRA_PAGES = 3
     /** A light flick should still coast a useful distance: amplify raw lift velocity. */
-    const val FLING_VELOCITY_GAIN = 2f
+    const val FLING_VELOCITY_GAIN = 1.5f
     /** Minimum coast start speed for a real drag release, in px/s. */
-    const val MIN_FLING_SPEED = 1200f
+    const val MIN_FLING_SPEED = 900f
     /** Upper bound on amplified coast speed, in px/s. */
-    const val MAX_FLING_SPEED = 14000f
+    const val MAX_FLING_SPEED = 10500f
     /** Reading focus line: 25% into the viewport from the content top edge. */
     const val READING_LINE_FRACTION = 0.25f
 
@@ -251,15 +251,17 @@ object PdfContinuousGeometry {
         val window = visiblePages(layout, zoom, scroll, bounds, extraPages = extraPages)
         if (window.isEmpty()) return emptyList()
         val focus = currentPage(layout, zoom, scroll, bounds) ?: visible.firstOrNull() ?: 0
+        // While moving, render pages just ahead in the gesture direction first (they
+        // become visible next); otherwise fill the visible pages and closest neighbors.
         return window.filter { it !in cached }.sortedWith(
             compareBy<Int>(
-                { if (visible.isEmpty() || it in visible) 0 else 1 },
                 {
                     when {
-                        visible.isEmpty() || direction == 0 || it in visible -> 0
+                        visible.isEmpty() -> 0
                         direction > 0 && it > visible.last -> 0
                         direction < 0 && it < visible.first -> 0
-                        else -> 1
+                        it in visible -> 1
+                        else -> 2
                     }
                 },
                 { kotlin.math.abs(it - focus) },
