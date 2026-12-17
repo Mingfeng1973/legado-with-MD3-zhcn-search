@@ -1,0 +1,249 @@
+package io.legado.app.feature.reader.core.model
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PdfContinuousGeometryTest {
+
+    private val bounds = Rect(0f, 0f, 1000f, 2000f)
+    private val aspects = floatArrayOf(1.5f, 0.5f, 2f)
+    private val layout = PdfContinuousGeometry.layout(aspects, bounds.width)
+
+    @Test
+    fun pagesShareWidthAndStackWithSmallGaps() {
+        assertEquals(3, layout.pageCount)
+        assertEquals(0f, layout.tops[0], 1e-3f)
+        assertEquals(1500f, layout.heights[0], 1e-3f)
+        assertEquals(1502f, layout.tops[1], 1e-3f)
+        assertEquals(500f, layout.heights[1], 1e-3f)
+        assertEquals(2004f, layout.tops[2], 1e-3f)
+        assertEquals(2000f, layout.heights[2], 1e-3f)
+        assertEquals(4004f, layout.totalHeight, 1e-3f)
+    }
+
+    @Test
+    fun screenRectsFollowSharedZoomAndHorizontalPan() {
+        val top = PdfContinuousGeometry.pageScreenRect(0, layout, 1f, Offset.Zero, bounds)
+        assertEquals(Rect(0f, 0f, 1000f, 1500f), top)
+        val second = PdfContinuousGeometry.pageScreenRect(1, layout, 1f, Offset.Zero, bounds)
+        assertEquals(1502f, second.top, 1e-3f)
+        val zoomed = PdfContinuousGeometry.pageScreenRect(
+            0, layout, 2f, Offset(300f, 800f), bounds,
+        )
+        assertEquals(-300f, zoomed.left, 1e-3f)
+        assertEquals(-800f, zoomed.top, 1e-3f)
+        assertEquals(2000f, zoomed.width, 1e-3f)
+        assertEquals(3000f, zoomed.height, 1e-3f)
+    }
+
+    @Test
+    fun zoomOutCentersContentOnBothAxes() {
+        val z = 0.5f
+        val page = PdfContinuousGeometry.pageScreenRect(0, layout, z, Offset.Zero, bounds)
+        // Content width is half the viewport, centered; content height exceeds viewport slightly.
+        assertEquals(250f, page.left, 1e-3f)
+        assertEquals(500f, page.width, 1e-3f)
+    }
+
+    @Test
+    fun scrollIsClampedToDocumentExtent() {
+        val max = PdfContinuousGeometry.maxScroll(2f, layout, bounds)
+        assertEquals(1000f, max.x, 1e-3f)
+        assertEquals(6008f, max.y, 1e-3f)
+        val clamped = PdfContinuousGeometry.clampScroll(Offset(5000f, -10f), layout, 2f, bounds)
+        assertEquals(1000f, clamped.x, 1e-3f)
+        assertEquals(0f, clamped.y, 1e-3f)
+        val clampedBottom = PdfContinuousGeometry.clampScroll(Offset(-5f, 9000f), layout, 2f, bounds)
+        assertEquals(0f, clampedBottom.x, 1e-3f)
+        assertEquals(6008f, clampedBottom.y, 1e-3f)
+        val lowZoom = PdfContinuousGeometry.clampScroll(Offset(5f, 5f), layout, 0.5f, bounds)
+        assertEquals(0f, lowZoom.x, 1e-3f)
+        assertEquals(2f, lowZoom.y, 1e-3f)
+    }
+
+    @Test
+    fun dragGestureMovesContentWithFinger() {
+        val (zoom, scroll) = PdfContinuousGeometry.transformGesture(
+            layout = layout,
+            bounds = bounds,
+            zoom = 1f,
+            scroll = Offset.Zero,
+            zoomChange = 1f,
+            panChange = Offset(0f, -100f),
+            centroid = Offset(500f, 1000f),
+        )
+        assertEquals(1f, zoom, 1e-4f)
+        assertEquals(100f, scroll.y, 1e-3f)
+        assertEquals(0f, scroll.x, 1e-3f)
+    }
+
+    @Test
+    fun pinchKeepsPagePointUnderCentroid() {
+        val centroid = Offset(300f, 800f)
+        val beforeBase = PdfContinuousGeometry.basePointAt(
+            centroid, layout, 1f, Offset.Zero, bounds,
+        )
+        val (zoom, scroll) = PdfContinuousGeometry.transformGesture(
+            layout = layout,
+            bounds = bounds,
+            zoom = 1f,
+            scroll = Offset.Zero,
+            zoomChange = 2f,
+            panChange = Offset.Zero,
+            centroid = centroid,
+        )
+        assertEquals(2f, zoom, 1e-4f)
+        val afterBase = PdfContinuousGeometry.basePointAt(
+            centroid, layout, zoom, scroll, bounds,
+        )
+        assertEquals(beforeBase.x, afterBase.x, 1e-3f)
+        assertEquals(beforeBase.y, afterBase.y, 1e-3f)
+    }
+
+    @Test
+    fun doubleTapZoomAnchorsTapPointAndClamps() {
+        val anchor = Offset(700f, 1200f)
+        val beforeBase = PdfContinuousGeometry.basePointAt(
+            anchor, layout, 1f, Offset.Zero, bounds,
+        )
+        val (zoom, scroll) = PdfContinuousGeometry.zoomTo(
+            layout, bounds, 1f, Offset.Zero, 2.5f, anchor,
+        )
+        assertEquals(2.5f, zoom, 1e-4f)
+        val afterBase = PdfContinuousGeometry.basePointAt(anchor, layout, zoom, scroll, bounds)
+        assertEquals(beforeBase.x, afterBase.x, 1e-2f)
+        assertEquals(beforeBase.y, afterBase.y, 1e-2f)
+        assertTrue(scroll.x >= 0f && scroll.y >= 0f)
+    }
+
+    @Test
+    fun visiblePagesFollowViewportAndExtraPrefetch() {
+        val visible = PdfContinuousGeometry.visiblePages(layout, 1f, Offset.Zero, bounds)
+        assertEquals(0..1, visible)
+        val prefetch = PdfContinuousGeometry.visiblePages(layout, 1f, Offset.Zero, bounds, extraPages = 1)
+        assertEquals(0..2, prefetch)
+        val far = PdfContinuousGeometry.visiblePages(
+            layout, 1f, Offset(0f, 2000f), bounds,
+        )
+        // Page 1 still peeks 2px into the viewport at this scroll, so it stays visible.
+        assertEquals(1..2, far)
+        val empty = PdfContinuousGeometry.visiblePages(
+            layout, 1f, Offset.Zero, Rect(0f, 0f, 0f, 100f),
+        )
+        assertTrue(empty.isEmpty())
+    }
+
+    @Test
+    fun pageHitTestingResolvesGapsToNearestPage() {
+        val first = PdfContinuousGeometry.pageAtScreenPoint(
+            Offset(500f, 1499f), layout, 1f, Offset.Zero, bounds,
+        )
+        assertEquals(0, first)
+        val second = PdfContinuousGeometry.pageAtScreenPoint(
+            Offset(500f, 1506f), layout, 1f, Offset.Zero, bounds,
+        )
+        assertEquals(1, second)
+        val center = PdfContinuousGeometry.centerPage(layout, 1f, Offset.Zero, bounds)
+        assertEquals(0, center)
+        val lowerCenter = PdfContinuousGeometry.centerPage(layout, 1f, Offset(0f, 1000f), bounds)
+        assertEquals(1, lowerCenter)
+        assertNull(PdfContinuousGeometry.pageAtScreenPoint(
+            Offset.Zero, layout, 1f, Offset.Zero, Rect.Zero,
+        ))
+    }
+
+    @Test
+    fun verticalAnchorSurvivesAspectUpdateAboveViewport() {
+        val twoPages = PdfContinuousGeometry.layout(floatArrayOf(2f, 2f), 1000f)
+        val scroll = Offset(0f, 2600f)
+        val anchor = PdfContinuousGeometry.verticalAnchorAt(
+            0f, twoPages, 1f, scroll, bounds,
+        )!!
+        assertEquals(1, anchor.pageIndex)
+        assertTrue(anchor.pageFraction > 0f && anchor.pageFraction < 1f)
+
+        val updated = PdfContinuousGeometry.layout(floatArrayOf(2f, 3f), 1000f)
+        val restored = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor, 0f, updated, 1f, bounds, preservedScrollX = 0f,
+        )
+        assertEquals(2899f, restored.y, 2f)
+        val base = PdfContinuousGeometry.basePointAt(Offset(500f, 0f), updated, 1f, restored, bounds)
+        val fraction = (base.y - updated.tops[1]) / updated.heights[1]
+        assertEquals(anchor.pageFraction, fraction, 1e-3f)
+    }
+
+    @Test
+    fun scrollToPageTopPositionsRequestedPageAtTop() {
+        val scroll = PdfContinuousGeometry.scrollForPageTop(2, layout, 1f, bounds)
+        assertEquals(0f, scroll.x, 1e-3f)
+        assertEquals(2004f, scroll.y, 1e-3f)
+        val rect = PdfContinuousGeometry.pageScreenRect(2, layout, 1f, scroll, bounds)
+        assertEquals(0f, rect.top, 1e-3f)
+        val zoomed = PdfContinuousGeometry.scrollForPageTop(2, layout, 2f, bounds)
+        assertEquals(500f, zoomed.x, 1e-3f)
+        assertFalse(zoomed.y > PdfContinuousGeometry.maxScroll(2f, layout, bounds).y)
+    }
+
+    @Test
+    fun contentBoundsDelegatesToSafeAreaFallback() {
+        val fallback = PdfContinuousGeometry.contentBounds(Size(1080f, 1920f), 600, 0, 600, 0)
+        assertEquals(Rect(0f, 0f, 1080f, 1920f), fallback)
+        val safe = PdfContinuousGeometry.contentBounds(Size(1080f, 1920f), 10, 30, 20, 40)
+        assertEquals(Rect(10f, 30f, 1060f, 1880f), safe)
+    }
+    @Test
+    fun currentPageTracksReadingLineAndBounds() {
+        val top = PdfContinuousGeometry.currentPage(layout, 1f, Offset.Zero, bounds)
+        assertEquals(0, top)
+        val middle = PdfContinuousGeometry.currentPage(
+            layout, 1f, Offset(0f, 1252f), bounds,
+        )
+        assertEquals(1, middle)
+        val bottom = PdfContinuousGeometry.currentPage(
+            layout, 1f, PdfContinuousGeometry.maxScroll(1f, layout, bounds), bounds,
+        )
+        assertEquals(2, bottom)
+        assertNull(PdfContinuousGeometry.currentPage(layout, 1f, Offset.Zero, Rect.Zero))
+    }
+
+    @Test
+    fun anchorToPageMiddleOnReadingLineReportsThatPage() {
+        val lineY = bounds.top + bounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
+        val scroll = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = PdfContinuousGeometry.VerticalAnchor(1, 0.5f),
+            screenY = lineY,
+            layout = layout,
+            zoom = 1f,
+            bounds = bounds,
+            preservedScrollX = 0f,
+        )
+        assertEquals(1252f, scroll.y, 1e-3f)
+        assertEquals(1, PdfContinuousGeometry.currentPage(layout, 1f, scroll, bounds))
+        val first = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = PdfContinuousGeometry.VerticalAnchor(0, 0.5f),
+            screenY = lineY,
+            layout = layout,
+            zoom = 1f,
+            bounds = bounds,
+            preservedScrollX = 0f,
+        )
+        assertEquals(250f, first.y, 1e-3f)
+        assertEquals(0, PdfContinuousGeometry.currentPage(layout, 1f, first, bounds))
+        val last = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = PdfContinuousGeometry.VerticalAnchor(2, 0.5f),
+            screenY = lineY,
+            layout = layout,
+            zoom = 1f,
+            bounds = bounds,
+            preservedScrollX = 0f,
+        )
+        assertEquals(2, PdfContinuousGeometry.currentPage(layout, 1f, last, bounds))
+    }
+
+}
