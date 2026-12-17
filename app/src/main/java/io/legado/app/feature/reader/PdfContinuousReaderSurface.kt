@@ -52,6 +52,7 @@ import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
+import io.legado.app.feature.reader.core.model.FlingTuning
 import io.legado.app.feature.reader.core.model.PdfContinuousGeometry
 import io.legado.app.feature.reader.core.transition.ReaderAutoPagePolicy
 import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
@@ -797,7 +798,7 @@ fun PdfContinuousReaderSurface(
                                             Offset(it.x, it.y)
                                         }
                                         val rawSpeed = vector.getDistance()
-                                        val speed = PdfContinuousGeometry.flingSpeed(rawSpeed)
+                                        val speed = FlingTuning.tunedSpeed(rawSpeed)
                                         if (speed > 0f) {
                                             val unit = vector / rawSpeed
                                             motionJob.value = animationScope.launch {
