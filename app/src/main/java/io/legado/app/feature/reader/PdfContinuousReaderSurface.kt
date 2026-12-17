@@ -73,9 +73,12 @@ private const val LONG_PRESS_TIMEOUT_MS = 600L
 private const val TAP_SLOP_PX = 12f
 private const val DOUBLE_TAP_INTERVAL_MS = 320L
 private const val BASE_RENDER_SCALE = 1f
+private const val PREVIEW_RENDER_SCALE = 0.5f
 private const val DETAIL_RENDER_SCALE = 1.25f
+private const val MAX_PREVIEW_CACHED_PAGES = 12
+private const val PREFETCH_IDLE_DELAY_MS = 48L
 private const val MIN_BASE_CACHE_BUDGET_BYTES = 32L * 1024 * 1024
-private const val MAX_BASE_CACHE_BUDGET_BYTES = 64L * 1024 * 1024
+private const val MAX_BASE_CACHE_BUDGET_BYTES = 80L * 1024 * 1024
 
 private data class ContinuousPdfTile(
     val bitmap: Bitmap,
@@ -158,10 +161,15 @@ fun PdfContinuousReaderSurface(
     // Owned by the composition (main thread). Bitmaps are only added/removed on main; IO
     // returns a finished bitmap and cancellation recycles it instead of mutating the cache.
     val baseCache = remember(book.bookUrl) { mutableMapOf<Int, Bitmap>() }
+    // Low-cost, blurred previews for pages outside the full-resolution worker's
+    // priority queue. They are replaced by base bitmaps when those arrive.
+    val previewCache = remember(book.bookUrl) { mutableMapOf<Int, Bitmap>() }
+    var scrollingDirection by remember(book.bookUrl) { mutableIntStateOf(0) }
+    var userInteracting by remember(book.bookUrl) { mutableStateOf(false) }
     val baseCacheBudgetBytes = remember(book.bookUrl) {
         // Keep enough full-width pages to cover the visible range plus several prefetched
         // pages, without taking a fixed large share of a small device heap.
-        (Runtime.getRuntime().maxMemory() / 8L).coerceIn(
+        (Runtime.getRuntime().maxMemory() / 6L).coerceIn(
             MIN_BASE_CACHE_BUDGET_BYTES,
             MAX_BASE_CACHE_BUDGET_BYTES,
         )
@@ -222,6 +230,8 @@ fun PdfContinuousReaderSurface(
         onDispose {
             baseCache.values.forEach { runCatching { it.recycle() } }
             baseCache.clear()
+            previewCache.values.forEach { runCatching { it.recycle() } }
+            previewCache.clear()
             detailTile?.bitmap?.let { runCatching { it.recycle() } }
             detailTile = null
         }
@@ -325,6 +335,9 @@ fun PdfContinuousReaderSurface(
 
     val animationScope = rememberCoroutineScope()
     val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    LaunchedEffect(layout, safeBounds) {
+        motionJob.value?.cancel()
+    }
 
     // Click / key / auto-reader page turns slide the same continuous canvas one page at a
     // time instead of going through the host page-table swap (which remounts and jumps).
@@ -409,6 +422,8 @@ fun PdfContinuousReaderSurface(
         if (cacheWidthPx != safeBounds.width) {
             baseCache.values.forEach { runCatching { it.recycle() } }
             baseCache.clear()
+            previewCache.values.forEach { runCatching { it.recycle() } }
+            previewCache.clear()
             detailTile?.bitmap?.let { runCatching { it.recycle() } }
             detailTile = null
             cacheWidthPx = safeBounds.width
@@ -421,15 +436,28 @@ fun PdfContinuousReaderSurface(
         while (currentCoroutineContext().isActive) {
             val zoomNow = zoom
             val scrollNow = scroll
+            val movingNow = userInteracting || motionJob.value?.isActive == true
+            val alreadyRendered = if (movingNow) {
+                baseCache.keys + previewCache.keys
+            } else {
+                baseCache.keys
+            }
             val candidates = PdfContinuousGeometry.prefetchCandidates(
                 layout = layout,
                 zoom = zoomNow,
                 scroll = scrollNow,
                 bounds = safeBounds,
-                cached = baseCache.keys,
+                cached = alreadyRendered,
                 extraPages = prefetchExtra,
+                direction = scrollingDirection,
             )
             if (candidates.isEmpty()) {
+                if (movingNow) {
+                    // Nothing left to preview around the current position. Keep the worker
+                    // quiet; a page-boundary change or the end of the gesture wakes it.
+                    delay(PREFETCH_IDLE_DELAY_MS)
+                    continue
+                }
                 // Wait for a page boundary to enter the prefetch window instead of waking
                 // on every scroll pixel. A changed visible range releases this wait.
                 snapshotFlow {
@@ -463,7 +491,12 @@ fun PdfContinuousReaderSurface(
                 }
                 continue
             }
-            val pageWidth = (safeBounds.width * BASE_RENDER_SCALE).roundToInt().coerceAtLeast(1)
+            // During an active drag/fling, render a low-cost preview first so the
+            // incoming page has visible content sooner. The same worker upgrades it to
+            // full resolution once motion stops; only one PDF renderer is used at a time.
+            val moving = userInteracting || motionJob.value?.isActive == true
+            val renderScale = if (moving) PREVIEW_RENDER_SCALE else BASE_RENDER_SCALE
+            val pageWidth = (safeBounds.width * renderScale).roundToInt().coerceAtLeast(1)
             val pageHeight = (size.height / size.width * pageWidth).roundToInt().coerceAtLeast(1)
             val bitmap = renderRegionSafely(
                 renderer = current,
@@ -478,7 +511,25 @@ fun PdfContinuousReaderSurface(
                 continue
             }
             failed = false
+            if (renderScale < BASE_RENDER_SCALE) {
+                previewCache.remove(index)?.let { runCatching { it.recycle() } }
+                previewCache[index] = bitmap
+                if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
+                    val visible = PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds)
+                    val focus = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds) ?: 0
+                    val victim = previewCache.keys
+                        .filter { it !in visible }
+                        .sortedByDescending { kotlin.math.abs(it - focus) }
+                        .firstOrNull()
+                    if (victim != null) {
+                        previewCache.remove(victim)?.let { runCatching { it.recycle() } }
+                    }
+                }
+                baseTick++
+                continue
+            }
             if (index !in baseCache) baseCache[index] = bitmap else bitmap.recycle()
+            previewCache.remove(index)?.let { runCatching { it.recycle() } }
             val visible = PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds)
             val focus = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds)
                 ?: visible.firstOrNull() ?: index
@@ -586,6 +637,7 @@ fun PdfContinuousReaderSurface(
                     // previous gesture, so stopping the fling here would kill inertia at lift.
                     val down = awaitFirstDown(requireUnconsumed = false)
                     motionJob.value?.cancel()
+                    userInteracting = true
                     latestOnInteraction()
                     pendingTap = null
                     val nowAtDown = System.currentTimeMillis()
@@ -646,6 +698,9 @@ fun PdfContinuousReaderSurface(
                                 if (totalDrag > TAP_SLOP_PX) {
                                     moved = true
                                     longPressJob.cancel()
+                                    if (delta.y != 0f) {
+                                        scrollingDirection = if (delta.y < 0f) 1 else -1
+                                    }
                                     scroll = PdfContinuousGeometry.clampScroll(
                                         scroll - delta, layout, zoom, safeBounds,
                                     )
@@ -654,6 +709,7 @@ fun PdfContinuousReaderSurface(
                             }
                             if (allUp) {
                                 active = false
+                                userInteracting = false
                                 if (!longPressed && !moved && !multiTouch && totalDrag <= TAP_SLOP_PX) {
                                     if (doubleTapCandidate) {
                                         lastTapAt = 0L
@@ -694,6 +750,9 @@ fun PdfContinuousReaderSurface(
                                                     Animatable(0f).animateDecay(speed, decay) {
                                                         val travelled = value - lastValue
                                                         lastValue = value
+                                                        if (unit.y != 0f) {
+                                                            scrollingDirection = if (unit.y < 0f) 1 else -1
+                                                        }
                                                         scroll = PdfContinuousGeometry.clampScroll(
                                                             scroll - unit * travelled,
                                                             layout, zoom, safeBounds,
@@ -711,6 +770,7 @@ fun PdfContinuousReaderSurface(
                         }
                     } finally {
                         longPressJob.cancel()
+                        userInteracting = false
                     }
                 }
             }
@@ -725,20 +785,31 @@ fun PdfContinuousReaderSurface(
             )
             if (!visible.isEmpty() && cacheWidthPx == safeBounds.width) {
                 for (index in visible) {
-                    val bitmap = baseCache[index] ?: continue
-                    if (bitmap.isRecycled) continue
+                    val bitmap = baseCache[index] ?: previewCache[index]
                     val dst = PdfContinuousGeometry.pageScreenRect(
                         index, layout, zoom, scroll, safeBounds,
                     )
-                    drawImage(
-                        image = bitmap.asImageBitmap(),
-                        dstOffset = IntOffset(dst.left.roundToInt(), dst.top.roundToInt()),
-                        dstSize = IntSize(
-                            dst.width.roundToInt().coerceAtLeast(1),
-                            dst.height.roundToInt().coerceAtLeast(1),
-                        ),
-                        filterQuality = FilterQuality.Medium,
-                    )
+                    if (bitmap != null && !bitmap.isRecycled) {
+                        drawImage(
+                            image = bitmap.asImageBitmap(),
+                            dstOffset = IntOffset(dst.left.roundToInt(), dst.top.roundToInt()),
+                            dstSize = IntSize(
+                                dst.width.roundToInt().coerceAtLeast(1),
+                                dst.height.roundToInt().coerceAtLeast(1),
+                            ),
+                            filterQuality = if (index in baseCache) {
+                                FilterQuality.Medium
+                            } else FilterQuality.Low,
+                        )
+                    } else {
+                        // Fill the known page rectangle so a fast fling does not make
+                        // incoming pages look like gaps while their first preview renders.
+                        drawRect(
+                            color = Color(0xFFF2F2F2),
+                            topLeft = Offset(dst.left, dst.top),
+                            size = Size(dst.width, dst.height),
+                        )
+                    }
                 }
             }
             val tile = detailTile
@@ -768,13 +839,13 @@ fun PdfContinuousReaderSurface(
         // baseTick makes cache additions observable to composition for the first-frame
         // overlay; after a page is cached the canvas itself paints it in the draw phase.
         baseTick
-        if (failed && baseCache.isEmpty() && detailTile == null) {
+        if (failed && baseCache.isEmpty() && previewCache.isEmpty() && detailTile == null) {
             AppText(
                 text = stringResource(R.string.pdf_zoom_failed),
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
             )
-        } else if (!failed && baseCache.isEmpty() && detailTile == null) {
+        } else if (!failed && baseCache.isEmpty() && previewCache.isEmpty() && detailTile == null) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
     }
