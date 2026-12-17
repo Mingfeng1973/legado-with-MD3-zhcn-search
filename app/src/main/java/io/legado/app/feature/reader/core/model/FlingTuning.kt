@@ -14,6 +14,9 @@ object FlingTuning {
     private const val KEY_GAIN = "gain"
     private const val KEY_MIN = "min_speed"
     private const val KEY_MAX = "max_speed"
+    private const val KEY_DECAY = "decay_mode"
+    private const val KEY_FRICTION = "friction"
+    private const val KEY_THRESHOLD = "threshold"
 
     const val MIN_GAIN = 0.4f
     const val MAX_GAIN = 3.0f
@@ -24,6 +27,15 @@ object FlingTuning {
     const val DEFAULT_GAIN = 1.8f
     const val DEFAULT_MIN_SPEED = 1100f
     const val DEFAULT_MAX_SPEED = 12000f
+    const val MIN_FRICTION = 0.3f
+    const val MAX_FRICTION = 3.0f
+    const val MIN_THRESHOLD = 0.5f
+    const val MAX_THRESHOLD = 20f
+    const val DECAY_SPLINE = 0
+    const val DECAY_EXPONENTIAL = 1
+    const val DEFAULT_DECAY = DECAY_SPLINE
+    const val DEFAULT_FRICTION = 0.82f
+    const val DEFAULT_THRESHOLD = 1f
     /** 测试期显示阅读页悬浮调参按钮；确认参数后应设回 false 并移除面板。 */
     const val TEST_PANEL_ENABLED = true
 
@@ -37,6 +49,9 @@ object FlingTuning {
     private var cachedGain = DEFAULT_GAIN
     private var cachedMin = DEFAULT_MIN_SPEED
     private var cachedMax = DEFAULT_MAX_SPEED
+    private var cachedDecay = DEFAULT_DECAY
+    private var cachedFriction = DEFAULT_FRICTION
+    private var cachedThreshold = DEFAULT_THRESHOLD
 
     private fun ensureLoaded() {
         if (loaded) return
@@ -47,6 +62,12 @@ object FlingTuning {
             .coerceIn(MIN_FLOOR, MAX_FLOOR)
         cachedMax = p.getFloat(KEY_MAX, DEFAULT_MAX_SPEED)
             .coerceIn(MIN_CEIL, MAX_CEIL)
+        cachedDecay = p.getInt(KEY_DECAY, DEFAULT_DECAY)
+            .coerceIn(DECAY_SPLINE, DECAY_EXPONENTIAL)
+        cachedFriction = p.getFloat(KEY_FRICTION, DEFAULT_FRICTION)
+            .coerceIn(MIN_FRICTION, MAX_FRICTION)
+        cachedThreshold = p.getFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD)
+            .coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
         loaded = true
     }
 
@@ -74,6 +95,30 @@ object FlingTuning {
             prefs()?.edit()?.putFloat(KEY_MAX, cachedMax)?.apply()
         }
 
+    var decayMode: Int
+        get() { ensureLoaded(); return cachedDecay }
+        set(value) {
+            ensureLoaded()
+            cachedDecay = value.coerceIn(DECAY_SPLINE, DECAY_EXPONENTIAL)
+            prefs()?.edit()?.putInt(KEY_DECAY, cachedDecay)?.apply()
+        }
+
+    var frictionMultiplier: Float
+        get() { ensureLoaded(); return cachedFriction }
+        set(value) {
+            ensureLoaded()
+            cachedFriction = value.coerceIn(MIN_FRICTION, MAX_FRICTION)
+            prefs()?.edit()?.putFloat(KEY_FRICTION, cachedFriction)?.apply()
+        }
+
+    var absVelocityThreshold: Float
+        get() { ensureLoaded(); return cachedThreshold }
+        set(value) {
+            ensureLoaded()
+            cachedThreshold = value.coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
+            prefs()?.edit()?.putFloat(KEY_THRESHOLD, cachedThreshold)?.apply()
+        }
+
     fun tunedSpeed(rawSpeed: Float): Float = calculate(
         rawSpeed = rawSpeed,
         gain = gain,
@@ -92,11 +137,17 @@ object FlingTuning {
         cachedGain = DEFAULT_GAIN
         cachedMin = DEFAULT_MIN_SPEED
         cachedMax = DEFAULT_MAX_SPEED
+        cachedDecay = DEFAULT_DECAY
+        cachedFriction = DEFAULT_FRICTION
+        cachedThreshold = DEFAULT_THRESHOLD
         loaded = true
         prefs()?.edit()
             ?.putFloat(KEY_GAIN, DEFAULT_GAIN)
             ?.putFloat(KEY_MIN, DEFAULT_MIN_SPEED)
             ?.putFloat(KEY_MAX, DEFAULT_MAX_SPEED)
+            ?.putInt(KEY_DECAY, DEFAULT_DECAY)
+            ?.putFloat(KEY_FRICTION, DEFAULT_FRICTION)
+            ?.putFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD)
             ?.apply()
     }
 }
