@@ -77,6 +77,8 @@ private const val PREVIEW_RENDER_SCALE = 0.5f
 private const val DETAIL_RENDER_SCALE = 1.25f
 private const val MAX_PREVIEW_CACHED_PAGES = 12
 private const val PREFETCH_IDLE_DELAY_MS = 48L
+private const val INITIAL_MEASURE_RADIUS = 2
+private const val PAGE_ASPECT_BATCH_SIZE = 16
 private const val MIN_BASE_CACHE_BUDGET_BYTES = 32L * 1024 * 1024
 private const val MAX_BASE_CACHE_BUDGET_BYTES = 80L * 1024 * 1024
 
@@ -207,23 +209,73 @@ fun PdfContinuousReaderSurface(
             failed = true
             return@LaunchedEffect
         }
+        // Large PDFs can have hundreds or thousands of pages. Opening every page just to
+        // read its size slows first paint substantially. Start with the requested page and
+        // nearby pages, publish that layout immediately, then fill the remaining aspects
+        // in bounded batches on the IO dispatcher. Unmeasured pages use the default aspect
+        // until their real size is available.
         val measuredSizes = arrayOfNulls<PdfPageRenderer.SizeF>(count)
-        // Measure every page once: page sizes are needed for layout under uniform width.
-        // They are small value objects, so keeping one array per open PDF is acceptable;
-        // bitmaps, by contrast, stay bounded in the small page cache below.
-        val measured = withContext(Dispatchers.IO) {
-            FloatArray(count) { index ->
+        val initialAspects = FloatArray(count) {
+            PdfContinuousGeometry.DEFAULT_PAGE_ASPECT
+        }
+        val requested = pageIndex.coerceIn(0, count - 1)
+        val initialIndexes = buildList {
+            add(requested)
+            for (distance in 1..INITIAL_MEASURE_RADIUS) {
+                if (requested - distance >= 0) add(requested - distance)
+                if (requested + distance < count) add(requested + distance)
+            }
+        }.distinct()
+        val measuredInitial = withContext(Dispatchers.IO) {
+            val results = arrayOfNulls<PdfPageRenderer.SizeF>(count)
+            initialIndexes.forEach { index ->
                 val size = runCatching { current.pageSize(index) }.getOrNull()
-                measuredSizes[index] = size
-                if (size == null || size.width <= 0f) {
-                    PdfContinuousGeometry.DEFAULT_PAGE_ASPECT
-                } else {
-                    size.height / size.width
-                }
+                results[index] = size
+            }
+            results
+        }
+        for (index in initialIndexes) {
+            val size = measuredInitial[index]
+            measuredSizes[index] = size
+            if (size != null && size.width > 0f) {
+                initialAspects[index] = size.height / size.width
             }
         }
         pageSizes = measuredSizes
-        aspects = measured
+        aspects = initialAspects
+        // Complete the remaining page aspects in background batches, coalescing updates so
+        // each batch invalidates layout once instead of once per page.
+        val pendingIndexes = (0 until count).filter { it !in initialIndexes }
+        if (pendingIndexes.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                for (batch in pendingIndexes.chunked(PAGE_ASPECT_BATCH_SIZE)) {
+                    // Let worker renders and input handling interleave with bulk measuring.
+                    delay(16)
+                    val batchResults = arrayOfNulls<PdfPageRenderer.SizeF>(count)
+                    batch.forEach { index ->
+                        batchResults[index] = runCatching { current.pageSize(index) }.getOrNull()
+                    }
+                    withContext(Dispatchers.Main) {
+                        val nextSizes = pageSizes.copyOf()
+                        val nextAspects = aspects.copyOf()
+                        var changed = false
+                        batch.forEach { index ->
+                            val size = batchResults[index]
+                            if (size != null && size.width > 0f) {
+                                val aspect = size.height / size.width
+                                if (kotlin.math.abs(nextAspects[index] - aspect) > 0.002f) {
+                                    nextAspects[index] = aspect
+                                    changed = true
+                                }
+                                nextSizes[index] = size
+                            }
+                        }
+                        pageSizes = nextSizes
+                        if (changed) aspects = nextAspects
+                    }
+                }
+            }
+        }
     }
 
     DisposableEffect(book.bookUrl) {
