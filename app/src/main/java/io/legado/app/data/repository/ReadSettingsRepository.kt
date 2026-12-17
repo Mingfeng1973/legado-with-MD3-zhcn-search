@@ -148,6 +148,9 @@ class ReadSettingsRepository(
     suspend fun setSelectText(value: Boolean) =
         settingsRepository.putBoolean(PreferKey.selectText, value)
 
+    suspend fun setSelectionMagnifierZoom(value: Float) =
+        settingsRepository.putFloat(PreferKey.selectionMagnifierZoom, value)
+
     suspend fun setNoAnimScrollPage(value: Boolean) =
         settingsRepository.putBoolean(PreferKey.noAnimScrollPage, value)
 
@@ -427,6 +430,8 @@ class ReadSettingsRepository(
             readingAnchorEnabled = compatDsValue(Keys.ReadingAnchorEnabled, true),
             readAloudDetachReminderEnabled = compatDsValue(Keys.ReadAloudDetachReminderEnabled, false),
             selectText = compatDsValue(Keys.SelectText, true),
+            selectionMagnifierZoom = compatDsValue(Keys.SelectionMagnifierZoom, 1.6f)
+                .coerceIn(1f, 4f),
             noAnimScrollPage = compatDsValue(Keys.NoAnimScrollPage, false),
             clickImgWay = compatDsValue(Keys.ClickImgWay, "2"),
             optimizeRender = compatDsValue(Keys.OptimizeRender, false),
@@ -564,6 +569,7 @@ class ReadSettingsRepository(
         val ReadingAnchorEnabled = booleanPreferencesKey(PreferKey.readingAnchorEnabled)
         val ReadAloudDetachReminderEnabled = booleanPreferencesKey(PreferKey.readAloudDetachReminderEnabled)
         val SelectText = booleanPreferencesKey(PreferKey.selectText)
+        val SelectionMagnifierZoom = floatPreferencesKey(PreferKey.selectionMagnifierZoom)
         val NoAnimScrollPage = booleanPreferencesKey(PreferKey.noAnimScrollPage)
         val ClickImgWay = stringPreferencesKey(PreferKey.clickImgWay)
         val OptimizeRender = booleanPreferencesKey(PreferKey.optimizeRender)
@@ -712,6 +718,7 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readingAnchorEnabled to readingAnchorEnabled,
     PreferKey.readAloudDetachReminderEnabled to readAloudDetachReminderEnabled,
     PreferKey.selectText to selectText,
+    PreferKey.selectionMagnifierZoom to selectionMagnifierZoom,
     PreferKey.noAnimScrollPage to noAnimScrollPage,
     PreferKey.clickImgWay to clickImgWay,
     PreferKey.optimizeRender to optimizeRender,
