@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -288,9 +289,21 @@ fun ReaderCanvasSurface(
     var googleCurlReady by remember { mutableStateOf(false) }
     val curlDensity = LocalDensity.current.density
     val hapticFeedback = LocalHapticFeedback.current
-    // Use the same platform fling curve as the rest of the reader; custom
-    // exponential decay shortened the travel too much.
-    val scrollDecay = rememberSplineBasedDecay<Float>()
+    // Test panel selects the decay family and its friction; the chosen spec is
+    // used by scroll drag releases immediately (rebuild only when tuning changes).
+    val tuningDecayMode = FlingTuning.decayMode
+    val tuningFriction = FlingTuning.frictionMultiplier
+    val tuningThreshold = FlingTuning.absVelocityThreshold
+    val exponentialSpec = remember(tuningFriction, tuningThreshold) {
+        exponentialDecay<Float>(
+            frictionMultiplier = tuningFriction,
+            absVelocityThreshold = tuningThreshold,
+        )
+    }
+    val splineSpec = rememberSplineBasedDecay<Float>()
+    val scrollDecay = if (tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL) {
+        exponentialSpec
+    } else splineSpec
     var displayOffset by remember { mutableFloatStateOf(0f) }
     var transition by remember { mutableStateOf(ReaderPageTransition()) }
     // 换页分支的判定只依赖低频状态：`transition` 每帧都会因 `offsetPx` 变化而失效，
