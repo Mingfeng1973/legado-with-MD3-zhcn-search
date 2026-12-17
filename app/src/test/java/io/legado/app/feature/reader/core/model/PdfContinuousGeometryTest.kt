@@ -394,9 +394,20 @@ class PdfContinuousGeometryTest {
         assertEquals(0f, PdfContinuousGeometry.flingSpeed(Float.NaN), 1e-3f)
         assertEquals(PdfContinuousGeometry.MIN_FLING_SPEED, PdfContinuousGeometry.flingSpeed(50f), 1e-3f)
         assertEquals(PdfContinuousGeometry.MIN_FLING_SPEED, PdfContinuousGeometry.flingSpeed(500f), 1e-3f)
-        assertEquals(2000f, PdfContinuousGeometry.flingSpeed(1000f), 1e-3f)
+        assertEquals(1500f, PdfContinuousGeometry.flingSpeed(1000f), 1e-3f)
         assertEquals(PdfContinuousGeometry.MAX_FLING_SPEED, PdfContinuousGeometry.flingSpeed(50000f), 1e-3f)
         assertTrue(PdfContinuousGeometry.flingSpeed(500f) > 500f)
+    }
+
+    @Test
+    fun upwardFlingPrefetchesPagesAboveTheViewportFirst() {
+        val five = PdfContinuousGeometry.layout(floatArrayOf(1.5f, 1.5f, 1.5f, 1.5f, 1.5f), 1000f)
+        val scroll = PdfContinuousGeometry.scrollForPageTop(2, five, 1f, bounds)
+        val candidates = PdfContinuousGeometry.prefetchCandidates(
+            five, 1f, scroll, bounds, cached = emptySet(), extraPages = 2, direction = -1,
+        )
+        assertTrue(candidates.indexOf(1) < candidates.indexOf(3))
+        assertTrue(candidates.indexOf(1) < candidates.indexOf(4))
     }
 
 }
