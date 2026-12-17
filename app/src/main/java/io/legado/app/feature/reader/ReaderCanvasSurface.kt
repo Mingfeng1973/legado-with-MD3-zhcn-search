@@ -12,11 +12,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -287,7 +287,12 @@ fun ReaderCanvasSurface(
     var googleCurlReady by remember { mutableStateOf(false) }
     val curlDensity = LocalDensity.current.density
     val hapticFeedback = LocalHapticFeedback.current
-    val scrollDecay = rememberSplineBasedDecay<Float>()
+    // The scroll canvas uses a slightly lower friction than the paged fling
+    // animations: light flicks stop more gently; matching lower start speed keeps
+    // travel distance bounded.
+    val scrollDecay = remember {
+        exponentialDecay<Float>(frictionMultiplier = 0.82f, absVelocityThreshold = 1f)
+    }
     var displayOffset by remember { mutableFloatStateOf(0f) }
     var transition by remember { mutableStateOf(ReaderPageTransition()) }
     // 换页分支的判定只依赖低频状态：`transition` 每帧都会因 `offsetPx` 变化而失效，
@@ -401,6 +406,9 @@ fun ReaderCanvasSurface(
     // 零重组零重绘（对照 shutiao 的 contentOffset 语义）。
     val scrollOffsetState = remember { mutableFloatStateOf(0f) }
     var scrollOffset by scrollOffsetState
+    // Shared with ScrollPageStack: warmed when a crossing publishes a new window so
+    // the draw pass does not synchronously build text layout on the UI thread.
+    val scrollDrawCache = remember { ScrollPageDrawCache() }
     val latestVisibleBodyTextPosition by rememberUpdatedState {
         // 滚动模式要按当前滚动偏移算「屏幕上第一行」；翻页模式整页就是可见内容，
         // 取当前页第一条正文。两条都必须给值，否则点朗读只能退回按 durChapterPos 反查页码。
@@ -723,6 +731,18 @@ fun ReaderCanvasSurface(
         scrollOwnCrossing = true
         pendingPageBase = latestHostPages
         pendingPageWindow = newWindow
+        // Pre-build new-window draw data off the main thread before the next frame
+        // needs it. draw's ensure() remains the correctness fallback for a cache miss.
+        animationScope.launch {
+            listOfNotNull(
+                newWindow.previous, newWindow.current, newWindow.next, newWindow.nextPlus,
+            ).forEach { page ->
+                if (scrollDrawCache.peek(page) == null) {
+                    val data = withContext(Dispatchers.Default) { ScrollPageDrawData(page) }
+                    scrollDrawCache.put(page, data)
+                }
+            }
+        }
     }
 
     /**
@@ -1545,8 +1565,8 @@ fun ReaderCanvasSurface(
                         // Match the PDF canvas feel: a light flick still coasts and
                         // decelerates over a longer tail instead of dying at lift.
                         val velocity = if (rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f) {
-                            val magnitude = (kotlin.math.abs(rawVelocity) * 1.35f)
-                                .coerceIn(600f, 9000f)
+                            val magnitude = (kotlin.math.abs(rawVelocity) * 1.1f)
+                                .coerceIn(500f, 7400f)
                             if (rawVelocity < 0f) -magnitude else magnitude
                         } else 0f
                         pageMotionJob = animationScope.launch {
@@ -1675,6 +1695,7 @@ fun ReaderCanvasSurface(
                 ScrollPageStack(
                     redrawSignal = redrawSignal,
                     windowProvider = { currentPageWindow() },
+                    cache = scrollDrawCache,
                     offsetYState = scrollOffsetState,
                     selection = selectionColor,
                     readAloud = textAccentColor,
@@ -2104,6 +2125,7 @@ private fun ReaderPage.scrollViewportExtentPx(): Float =
 private fun ScrollPageStack(
     redrawSignal: State<Long>,
     windowProvider: () -> ReaderPageWindow,
+    cache: ScrollPageDrawCache,
     offsetYState: androidx.compose.runtime.MutableFloatState,
     selection: Color,
     readAloud: Color,
@@ -2113,7 +2135,6 @@ private fun ScrollPageStack(
     cachedImage: (ReaderElement.Image) -> Bitmap?,
     loadImage: suspend (ReaderElement.Image) -> Bitmap?,
 ) {
-    val cache = remember { ScrollPageDrawCache() }
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
     val castColorArgb = LegadoTheme.colorScheme.onSurface.toArgb()
     val castVariantArgb = LegadoTheme.colorScheme.onSurfaceVariant.toArgb()
