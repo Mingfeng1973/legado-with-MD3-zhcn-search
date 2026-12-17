@@ -34,11 +34,11 @@ class ReadSettingsMappingTest {
     }
 
     @Test
-    fun `gateway 持久化映射覆盖 ReadSettings 全部 120 个字段`() {
+    fun `gateway 持久化映射覆盖 ReadSettings 全部 127 个字段`() {
         val actualKeys = ReadSettings().toGatewayPrefMap().keys
         val expectedKeys = ReadSettings().expectedGatewayPrefMap().keys
 
-        assertEquals(120, actualKeys.size)
+        assertEquals(127, actualKeys.size)
         assertEquals(expectedKeys, actualKeys)
     }
 
@@ -159,6 +159,7 @@ private fun readSettingsMappingSamples(): List<ReadSettings> {
         expandTextMenu = true,
         showSelectMenuIcon = false,
         autoReadSpeed = 1004,
+        selectionMagnifierZoom = 2.4f,
         tocUiUseReplace = true,
         tocCountWords = false,
         useNewTocSheet = false,
@@ -247,6 +248,7 @@ private fun readSettingsMappingSamples(): List<ReadSettings> {
         base.copy(readingAnchorEnabled = false),
         base.copy(readAloudDetachReminderEnabled = true),
         base.copy(selectText = false),
+        base.copy(selectionMagnifierZoom = 3.2f),
         base.copy(noAnimScrollPage = true),
         base.copy(optimizeRender = true),
         base.copy(disableReturnKey = true),
@@ -298,6 +300,7 @@ private fun ReadSettings.expectedGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readingAnchorEnabled to readingAnchorEnabled,
     PreferKey.readAloudDetachReminderEnabled to readAloudDetachReminderEnabled,
     PreferKey.selectText to selectText,
+    PreferKey.selectionMagnifierZoom to selectionMagnifierZoom,
     PreferKey.noAnimScrollPage to noAnimScrollPage,
     PreferKey.clickImgWay to clickImgWay,
     PreferKey.optimizeRender to optimizeRender,
@@ -343,6 +346,12 @@ private fun ReadSettings.expectedGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readMenuBgColorNight to readMenuBgColorNight,
     PreferKey.readMenuAccentColorNight to readMenuAccentColorNight,
     PreferKey.readMenuContainerColorNight to readMenuContainerColorNight,
+    PreferKey.annotationFabColor to annotationFabColor,
+    PreferKey.annotationFabColorNight to annotationFabColorNight,
+    PreferKey.annotationPanelColor to annotationPanelColor,
+    PreferKey.annotationPanelColorNight to annotationPanelColorNight,
+    PreferKey.annotationFontSize to annotationFontSize,
+    PreferKey.annotationFontWeight to annotationFontWeight,
     PreferKey.readMenuTextColor to readMenuTextColor,
     PreferKey.readMenuTextColorNight to readMenuTextColorNight,
     PreferKey.readMenuColorMode to readMenuColorMode,
