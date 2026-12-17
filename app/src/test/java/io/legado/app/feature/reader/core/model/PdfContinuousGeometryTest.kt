@@ -388,4 +388,15 @@ class PdfContinuousGeometryTest {
         ))
     }
 
+    @Test
+    fun lightFlickGetsEnoughCoastSpeed() {
+        assertEquals(0f, PdfContinuousGeometry.flingSpeed(0f), 1e-3f)
+        assertEquals(0f, PdfContinuousGeometry.flingSpeed(Float.NaN), 1e-3f)
+        assertEquals(PdfContinuousGeometry.MIN_FLING_SPEED, PdfContinuousGeometry.flingSpeed(50f), 1e-3f)
+        assertEquals(PdfContinuousGeometry.MIN_FLING_SPEED, PdfContinuousGeometry.flingSpeed(500f), 1e-3f)
+        assertEquals(2000f, PdfContinuousGeometry.flingSpeed(1000f), 1e-3f)
+        assertEquals(PdfContinuousGeometry.MAX_FLING_SPEED, PdfContinuousGeometry.flingSpeed(50000f), 1e-3f)
+        assertTrue(PdfContinuousGeometry.flingSpeed(500f) > 500f)
+    }
+
 }
