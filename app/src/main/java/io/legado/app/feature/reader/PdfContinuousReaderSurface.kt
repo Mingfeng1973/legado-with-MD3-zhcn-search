@@ -5,7 +5,7 @@ import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.rememberSplineBasedDecay
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -110,6 +110,7 @@ fun PdfContinuousReaderSurface(
     canAutoPageTurn: () -> Boolean = { true },
     externalPageTurns: kotlinx.coroutines.flow.Flow<ReaderTurnDirection>? = null,
     onTapAction: (ReaderTapAction) -> Unit = {},
+    onPageChanged: (Int) -> Unit = {},
     onPageBoundary: (ReaderTurnDirection) -> Unit = {},
     onLongPress: (pageIndex: Int, offset: Offset) -> Unit = { _, _ -> },
     onInteraction: () -> Unit = {},
