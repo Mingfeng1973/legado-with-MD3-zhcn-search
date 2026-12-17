@@ -307,4 +307,23 @@ class PdfContinuousGeometryTest {
         assertTrue(PdfContinuousGeometry.MAX_ZOOM > PdfContinuousGeometry.DOUBLE_TAP_ZOOM)
     }
 
+    @Test
+    fun prefetchCandidatesPreferVisibleThenNearestAndSkipCached() {
+        val top = PdfContinuousGeometry.prefetchCandidates(
+            layout, 1f, Offset.Zero, bounds, cached = emptySet(),
+        )
+        assertEquals(listOf(0, 1, 2), top)
+        val afterFirst = PdfContinuousGeometry.prefetchCandidates(
+            layout, 1f, Offset.Zero, bounds, cached = setOf(0),
+        )
+        assertEquals(listOf(1, 2), afterFirst)
+        val lower = PdfContinuousGeometry.prefetchCandidates(
+            layout, 1f, Offset(0f, 1700f), bounds, cached = emptySet(),
+        )
+        assertTrue(lower.indexOf(1) < lower.indexOf(0))
+        assertTrue(PdfContinuousGeometry.prefetchCandidates(
+            layout, 1f, Offset.Zero, Rect.Zero, cached = emptySet(),
+        ).isEmpty())
+    }
+
 }
