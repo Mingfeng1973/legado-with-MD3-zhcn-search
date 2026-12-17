@@ -17,7 +17,7 @@ object PdfContinuousGeometry {
     const val PAGE_GAP_PX = 2f
     const val DETAIL_OVERSCAN = 0.15f
     /** Pages prefetched on each side of the visible range to hide render latency. */
-    const val PREFETCH_EXTRA_PAGES = 2
+    const val PREFETCH_EXTRA_PAGES = 3
     /** Reading focus line: 25% into the viewport from the content top edge. */
     const val READING_LINE_FRACTION = 0.25f
 
@@ -226,6 +226,7 @@ object PdfContinuousGeometry {
         bounds: Rect,
         cached: Set<Int>,
         extraPages: Int = PREFETCH_EXTRA_PAGES,
+        direction: Int = 0,
     ): List<Int> {
         if (layout.pageCount == 0 || bounds.width <= 0f || bounds.height <= 0f) {
             return emptyList()
@@ -237,6 +238,14 @@ object PdfContinuousGeometry {
         return window.filter { it !in cached }.sortedWith(
             compareBy<Int>(
                 { if (visible.isEmpty() || it in visible) 0 else 1 },
+                {
+                    when {
+                        visible.isEmpty() || direction == 0 || it in visible -> 0
+                        direction > 0 && it > visible.last -> 0
+                        direction < 0 && it < visible.first -> 0
+                        else -> 1
+                    }
+                },
                 { kotlin.math.abs(it - focus) },
                 { it },
             )
