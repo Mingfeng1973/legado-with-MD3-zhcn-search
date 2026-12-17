@@ -36,6 +36,47 @@ object ChineseUtils {
         return t2s(key)
     }
 
+    /** 在原文坐标中的一条命中范围。 */
+    data class VariantMatch(val start: Int, val endExclusive: Int)
+
+    /**
+     * 全文通搜：同时返回原文里的直接命中和简繁归一后的命中范围。
+     * 所有坐标都是原文（未转换文本）的 UTF-16 下标，便于高亮、选区和跳转保持一致。
+     */
+    fun findVariantRanges(
+        text: String,
+        query: String,
+        ignoreCase: Boolean = false,
+    ): List<VariantMatch> {
+        if (text.isEmpty() || query.isEmpty()) return emptyList()
+        val matches = ArrayList<VariantMatch>()
+        var from = 0
+        while (from <= text.length - query.length) {
+            val index = text.indexOf(query, from, ignoreCase)
+            if (index < 0) break
+            matches.add(VariantMatch(index, index + query.length))
+            from = index + query.length.coerceAtLeast(1)
+        }
+        val simplifiedKey = simplifiedSearchKey(query)
+        if (simplifiedKey != null) {
+            val projection = TextProjection(text.length)
+            val normalizedText = convertMapped(text, 1, projection)
+            var normalizedFrom = 0
+            while (normalizedFrom <= normalizedText.length - simplifiedKey.length) {
+                val index = normalizedText.indexOf(simplifiedKey, normalizedFrom, ignoreCase)
+                if (index < 0) break
+                projection.originRange(index, index + simplifiedKey.length)?.let { range ->
+                    matches.add(VariantMatch(range.first, range.last + 1))
+                }
+                normalizedFrom = index + simplifiedKey.length.coerceAtLeast(1)
+            }
+        }
+        return matches
+            .filter { it.start >= 0 && it.start < it.endExclusive && it.endExclusive <= text.length }
+            .sortedWith(compareBy<VariantMatch> { it.start }.thenBy { it.endExclusive })
+            .distinctBy { it.start to it.endExclusive }
+    }
+
     internal fun convertMapped(content: String, type: Int, projection: TextProjection?): String {
         if (projection == null) return if (type == 1) t2s(content) else s2t(content)
         if (type == 1 && !fixed) fixT2sDict()
