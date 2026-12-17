@@ -326,4 +326,20 @@ class PdfContinuousGeometryTest {
         ).isEmpty())
     }
 
+    @Test
+    fun prefetchCandidatesPreferTheDirectionOfTravel() {
+        val five = PdfContinuousGeometry.layout(floatArrayOf(1.5f, 1.5f, 1.5f, 1.5f, 1.5f), 1000f)
+        val scroll = PdfContinuousGeometry.scrollForPageTop(2, five, 1f, bounds)
+        val down = PdfContinuousGeometry.prefetchCandidates(
+            five, 1f, scroll, bounds, cached = emptySet(), extraPages = 2, direction = 1,
+        )
+        val up = PdfContinuousGeometry.prefetchCandidates(
+            five, 1f, scroll, bounds, cached = emptySet(), extraPages = 2, direction = -1,
+        )
+        assertEquals(0..4, down.first()..down.last())
+        assertTrue(down.indexOf(4) < down.indexOf(1))
+        assertTrue(up.indexOf(1) < up.indexOf(4))
+        assertTrue(PdfContinuousGeometry.PREFETCH_EXTRA_PAGES >= 3)
+    }
+
 }
