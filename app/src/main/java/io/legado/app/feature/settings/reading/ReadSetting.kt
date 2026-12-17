@@ -46,6 +46,8 @@ enum class ReadSetting(
     VolumeKeysWhilePlaying("reading.volume_keys_playing", R.string.volume_key_page_on_play, ReadSettingSection.PageControl),
     LongPressKeys("reading.long_press_keys", R.string.key_page_on_long_press, ReadSettingSection.PageControl),
     TouchSlop("reading.touch_slop", R.string.page_touch_slop_title, ReadSettingSection.PageControl),
+    MagnifierZoom("reading.magnifier_zoom", R.string.selection_magnifier_zoom,
+        ReadSettingSection.PageControl, R.string.selection_magnifier_zoom_summary),
     SliderVibration("reading.slider_vibration", R.string.enable_slider_vibrator, ReadSettingSection.Other),
     TocSheet("reading.toc_sheet", R.string.use_new_toc_sheet, ReadSettingSection.Other),
     TocSplitLength("reading.toc_split_length", R.string.no_toc_split_length_title, ReadSettingSection.Other),
