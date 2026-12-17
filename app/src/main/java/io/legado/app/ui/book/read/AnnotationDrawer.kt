@@ -57,6 +57,7 @@ import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.dialog.ColorPickerSheet
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
+import io.legado.app.utils.ChineseUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -459,19 +460,18 @@ private fun AnnotationSearchDialog(
         if (query.isBlank() || body.isBlank()) emptyList()
         else {
             val result = mutableListOf<Hit>()
-            var from = 0
-            while (from <= body.length - query.length && result.size < 500) {
-                val i = body.indexOf(query, from, ignoreCase = true)
-                if (i < 0) break
-                val start = (i - 20).coerceAtLeast(0)
-                val end = (i + query.length + 20).coerceAtMost(body.length)
-                val snippet = (if (start > 0) "…" else "") +
-                        body.substring(start, end).replace("\n", " ") +
-                        (if (end < body.length) "…" else "")
-                val pct = (i * 100 / body.length.coerceAtLeast(1))
-                result += Hit(i, snippet, pct)
-                from = i + query.length
-            }
+            ChineseUtils.findVariantRanges(body, query, ignoreCase = true)
+                .take(500)
+                .forEach { match ->
+                    val i = match.start
+                    val start = (i - 20).coerceAtLeast(0)
+                    val end = (match.endExclusive + 20).coerceAtMost(body.length)
+                    val snippet = (if (start > 0) "…" else "") +
+                            body.substring(start, end).replace("\n", " ") +
+                            (if (end < body.length) "…" else "")
+                    val pct = (i * 100 / body.length.coerceAtLeast(1))
+                    result += Hit(i, snippet, pct)
+                }
             result
         }
     }
@@ -510,21 +510,19 @@ private fun AnnotationSearchDialog(
                             val annotated = androidx.compose.ui.text.buildAnnotatedString {
                                 append(full)
                                 if (query.isNotBlank()) {
-                                    var searchFrom = 0
-                                    while (true) {
-                                        val at = full.indexOf(query, searchFrom, ignoreCase = true)
-                                        if (at < 0) break
-                                        addStyle(
-                                            style = androidx.compose.ui.text.SpanStyle(
-                                                color = LegadoTheme.colorScheme.primary,
-                                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                                background = LegadoTheme.colorScheme.primaryContainer,
-                                            ),
-                                            start = at,
-                                            end = at + query.length,
-                                        )
-                                        searchFrom = at + query.length
-                                    }
+                                    val prefixLength = "${idx + 1}. ".length
+                                    ChineseUtils.findVariantRanges(hit.snippet, query, ignoreCase = true)
+                                        .forEach { match ->
+                                            addStyle(
+                                                style = androidx.compose.ui.text.SpanStyle(
+                                                    color = LegadoTheme.colorScheme.primary,
+                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                                    background = LegadoTheme.colorScheme.primaryContainer,
+                                                ),
+                                                start = prefixLength + match.start,
+                                                end = prefixLength + match.endExclusive,
+                                            )
+                                        }
                                 }
                             }
                             Text(
