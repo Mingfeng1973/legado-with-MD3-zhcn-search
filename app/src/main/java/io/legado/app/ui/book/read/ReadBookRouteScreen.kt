@@ -728,6 +728,7 @@ fun ReadBookRouteScreen(
                 backgroundRevision = readerBackground.revision,
                 backgroundImageAlpha = readerBackgroundAlpha(state.styleConfig.bgAlpha),
                 selectionColor = androidx.compose.ui.graphics.Color(0xFFFFD54F).copy(alpha = 0.5f),
+                    selectionMagnifierZoom = readPreferences.selectionMagnifierZoom,
                     selectionPreviewStyle = markingState.previewStyle,
                 textAccentColor = Color(state.sheetConfig.textAccentColor),
                 autoPageIndicatorColor = LegadoTheme.colorScheme.primary,
