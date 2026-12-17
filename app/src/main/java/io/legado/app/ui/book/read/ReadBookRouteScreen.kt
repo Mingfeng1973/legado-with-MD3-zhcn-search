@@ -76,10 +76,17 @@ import io.legado.app.constant.BookType
 import io.legado.app.constant.ReadMenuBlurMode
 import io.legado.app.feature.reader.ReaderBackgroundSurface
 import io.legado.app.feature.reader.ReaderCanvasSurface
+import io.legado.app.feature.reader.PdfZoomReaderSurface
+import io.legado.app.feature.reader.core.gesture.ReaderTapAction
+import io.legado.app.feature.reader.core.model.ReaderElement
+import io.legado.app.help.book.isPdf
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
 import io.legado.app.feature.reader.core.model.readerBackgroundAlpha
 import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
 import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
+import io.legado.app.feature.reader.core.model.ReaderPageWindow
+import io.legado.app.feature.reader.core.navigation.ReaderPageNavigator
+import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
 import io.legado.app.help.IntentHelp
 import io.legado.app.help.config.ReadStyleResolver.ReadStyleMode
@@ -712,13 +719,94 @@ fun ReadBookRouteScreen(
                 )
                 ReaderPerfTrace.marker("compose.background.end")
             }
+            val isPdfBook = state.book?.isPdf == true
+            val latestDisplayedReaderPageWindow by rememberUpdatedState(displayedReaderPageWindow)
+            val readerTapActionGrid = ReaderTapActionGrid.fromLegacyValues(
+                readPreferences.clickActionTL,
+                readPreferences.clickActionTC,
+                readPreferences.clickActionTR,
+                readPreferences.clickActionML,
+                readPreferences.clickActionMC,
+                readPreferences.clickActionMR,
+                readPreferences.clickActionBL,
+                readPreferences.clickActionBC,
+                readPreferences.clickActionBR,
+            )
+            LaunchedEffect(isPdfBook, controller) {
+                if (!isPdfBook) return@LaunchedEffect
+                controller.composePageTurns.collect { direction ->
+                    val window = latestDisplayedReaderPageWindow
+                    if (direction == ReaderTurnDirection.NEXT) {
+                        if (ReaderPageNavigator.canTurnNext(window ?: ReaderPageWindow(), controller.hasNextComposeChapter())) {
+                            controller.completeComposePageTurn(PageDirection.NEXT)
+                        } else controller.showComposePageBoundary(direction)
+                    } else {
+                        if (ReaderPageNavigator.canTurnPrevious(window ?: ReaderPageWindow(), controller.hasPreviousComposeChapter())) {
+                            controller.completeComposePageTurn(PageDirection.PREV)
+                        } else controller.showComposePageBoundary(direction)
+                    }
+                }
+            }
             AnimatedVisibility(
                 visible = readerCanvasVisible,
                 enter = fadeIn(animationSpec = tween(400)),
                 exit = fadeOut(animationSpec = tween(450)),
             ) {
                 ReaderPerfTrace.marker("compose.canvas.begin")
-                ReaderCanvasSurface(
+                if (isPdfBook) {
+                    val pdfImage = displayedReaderPageWindow?.current?.elements
+                        ?.firstOrNull { it is ReaderElement.Image } as? ReaderElement.Image
+                    val pdfPage = pdfImage?.source?.trim('"')?.toIntOrNull()
+                        ?: ((displayedReaderPageWindow?.current?.id?.chapterIndex ?: 0) * 10)
+                    PdfZoomReaderSurface(
+                        book = state.book!!,
+                        pageIndex = pdfPage,
+                        tapActionGrid = readerTapActionGrid,
+                        backgroundColor = readerSurfaceColor,
+                        contentPaddingLeft = readerContentPadding.left,
+                        contentPaddingTop = readerContentPadding.top,
+                        contentPaddingRight = readerContentPadding.right,
+                        contentPaddingBottom = readerContentPadding.bottom,
+                        autoPageActive = state.isAutoPage,
+                        autoPagePaused = state.menuVisible,
+                        autoReadSpeedSeconds = readPreferences.autoReadSpeed,
+                        onAutoPageStop = controller::stopAutoPage,
+                        canAutoPageTurn = {
+                            ReaderPageNavigator.canTurnNext(
+                                latestDisplayedReaderPageWindow ?: ReaderPageWindow(),
+                                controller.hasNextComposeChapter(),
+                            )
+                        },
+                        onLongPress = { offset ->
+                            pdfImage?.source?.let { src ->
+                                controller.onImageLongPress(offset.x, offset.y, src)
+                            }
+                        },
+                        onTapAction = { action ->
+                            when (action) {
+                                ReaderTapAction.MENU -> controller.showComposeActionMenu()
+                                ReaderTapAction.NEXT_PAGE -> {
+                                    val window = displayedReaderPageWindow ?: ReaderPageWindow()
+                                    if (ReaderPageNavigator.canTurnNext(window, controller.hasNextComposeChapter())) {
+                                        controller.completeComposePageTurn(PageDirection.NEXT)
+                                    } else controller.showComposePageBoundary(ReaderTurnDirection.NEXT)
+                                }
+                                ReaderTapAction.PREVIOUS_PAGE -> {
+                                    val window = displayedReaderPageWindow ?: ReaderPageWindow()
+                                    if (ReaderPageNavigator.canTurnPrevious(window, controller.hasPreviousComposeChapter())) {
+                                        controller.completeComposePageTurn(PageDirection.PREV)
+                                    } else controller.showComposePageBoundary(ReaderTurnDirection.PREVIOUS)
+                                }
+                                else -> controller.onComposeTapAction(action)
+                            }
+                        },
+                        onInteraction = controller::screenOffTimerStart,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("reader_content")
+                            .layerBackdrop(menuBackdrop),
+                    )
+                } else ReaderCanvasSurface(
                     hostPages = displayedReaderPageWindow ?: readerPageWindow,
                     redrawRevision = readerRenderState.redrawRevision,
                     transitionMode = readerTransitionMode,
