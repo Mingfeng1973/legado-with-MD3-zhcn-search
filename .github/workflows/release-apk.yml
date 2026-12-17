@@ -71,7 +71,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.VERSION_TAG }}
-          name: "Legado MD3 定制版 ${VERSION_TAG##*-}"
+          name: "Legado MD3 定制版 ${{ env.VERSION_TAG }}"
           body: |
             Legado MD3 定制版，含简繁通搜、注释对照抽屉、EPUB图片大小写修复等改动。
 
