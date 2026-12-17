@@ -3,7 +3,10 @@ package io.legado.app.feature.reader
 import android.graphics.Bitmap
 import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.rememberSplineBasedDecay
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -51,6 +54,7 @@ import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
 import io.legado.app.feature.reader.core.model.PdfContinuousGeometry
 import io.legado.app.feature.reader.core.transition.ReaderAutoPagePolicy
+import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
 import io.legado.app.model.localBook.PdfPageRenderer
 import io.legado.app.ui.widget.components.text.AppText
 import kotlinx.coroutines.Dispatchers
@@ -69,11 +73,13 @@ private const val DOUBLE_TAP_INTERVAL_MS = 320L
 private const val BASE_RENDER_SCALE = 1f
 private const val DETAIL_RENDER_SCALE = 1.25f
 private const val MAX_CACHED_BASE_PAGES = 6
+private const val MAX_VISIBLE_CACHED_PAGES = 12
 
 private data class ContinuousPdfTile(
     val bitmap: Bitmap,
     val pageIndex: Int,
     val region: Rect,
+    val widthPx: Float,
 )
 
 /**
@@ -102,9 +108,10 @@ fun PdfContinuousReaderSurface(
     autoReadSpeedSeconds: Int = 60,
     onAutoPageStop: () -> Unit = {},
     canAutoPageTurn: () -> Boolean = { true },
-    onPageChanged: (Int) -> Unit = {},
-    onLongPress: (pageIndex: Int, offset: Offset) -> Unit = { _, _ -> },
+    externalPageTurns: kotlinx.coroutines.flow.Flow<ReaderTurnDirection>? = null,
     onTapAction: (ReaderTapAction) -> Unit = {},
+    onPageBoundary: (ReaderTurnDirection) -> Unit = {},
+    onLongPress: (pageIndex: Int, offset: Offset) -> Unit = { _, _ -> },
     onInteraction: () -> Unit = {},
 ) {
     var viewport by remember { mutableStateOf(Size.Zero) }
@@ -116,6 +123,26 @@ fun PdfContinuousReaderSurface(
     var renderTick by remember(book.bookUrl) { mutableIntStateOf(0) }
     var baseTick by remember(book.bookUrl) { mutableIntStateOf(0) }
 
+    val safeBounds = remember(
+        viewport,
+        contentPaddingLeft,
+        contentPaddingTop,
+        contentPaddingRight,
+        contentPaddingBottom,
+    ) {
+        PdfContinuousGeometry.contentBounds(
+            viewport,
+            contentPaddingLeft,
+            contentPaddingTop,
+            contentPaddingRight,
+            contentPaddingBottom,
+        )
+    }
+
+    // Base bitmaps are sized to this width. When the window width changes (rotation),
+    // old bitmaps must not be stretched; they are cleared and re-rendered at the new width.
+    var cacheWidthPx by remember(book.bookUrl) { mutableFloatStateOf(0f) }
+
     val latestTapActionGrid by rememberUpdatedState(tapActionGrid)
     val latestOnTapAction by rememberUpdatedState(onTapAction)
     val latestOnLongPress by rememberUpdatedState(onLongPress)
@@ -123,6 +150,7 @@ fun PdfContinuousReaderSurface(
     val latestOnPageChanged by rememberUpdatedState(onPageChanged)
     val latestAutoPageStop by rememberUpdatedState(onAutoPageStop)
     val latestCanAutoPageTurn by rememberUpdatedState(canAutoPageTurn)
+    val latestOnPageBoundary by rememberUpdatedState(onPageBoundary)
 
     // Owned by the composition (main thread). Bitmaps are only added/removed on main; IO
     // returns a finished bitmap and cancellation recycles it instead of mutating the cache.
@@ -188,21 +216,6 @@ fun PdfContinuousReaderSurface(
         }
     }
 
-    val safeBounds = remember(
-        viewport,
-        contentPaddingLeft,
-        contentPaddingTop,
-        contentPaddingRight,
-        contentPaddingBottom,
-    ) {
-        PdfContinuousGeometry.contentBounds(
-            viewport,
-            contentPaddingLeft,
-            contentPaddingTop,
-            contentPaddingRight,
-            contentPaddingBottom,
-        )
-    }
     val layout = remember(aspects, safeBounds.width) {
         PdfContinuousGeometry.layout(aspects, safeBounds.width)
     }
@@ -216,7 +229,7 @@ fun PdfContinuousReaderSurface(
 
     // The host position is a one-shot target: center that page top after layout is ready.
     // Our own onPageChanged callbacks update lastReportedCenter first, so they do not re-anchor.
-    LaunchedEffect(layout.pageCount, externalAnchor) {
+    LaunchedEffect(layout, safeBounds, externalAnchor) {
         val target = externalAnchor ?: return@LaunchedEffect
         if (layout.pageCount <= 0) return@LaunchedEffect
         val safeTarget = target.coerceIn(0, layout.pageCount - 1)
@@ -244,7 +257,10 @@ fun PdfContinuousReaderSurface(
             scroll = PdfContinuousGeometry.clampScroll(scroll, layout, z, safeBounds)
         }
     }
-    LaunchedEffect(pageIndex) {
+    // Also restart when the page layout becomes available. A host may report a real
+    // page while aspect measurement is still running; without layout.pageCount the
+    // initial anchor effect would never mark the canvas ready and rendering would stall.
+    LaunchedEffect(pageIndex, layout.pageCount) {
         if (pageIndex < 0) return@LaunchedEffect
         hasHostPage = true
         if (layout.pageCount <= 0) return@LaunchedEffect
@@ -260,6 +276,99 @@ fun PdfContinuousReaderSurface(
         derivedStateOf {
             PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds, extraPages = 1)
         }
+    }
+    // Rotation / inset changes alter page widths and heights. Preserve the page point at
+    // the reading line instead of keeping raw scroll pixels from the old layout.
+    var drawnLayout by remember(book.bookUrl) { mutableStateOf<PdfContinuousGeometry.Layout?>(null) }
+    var drawnBounds by remember(book.bookUrl) { mutableStateOf<Rect?>(null) }
+    LaunchedEffect(layout, safeBounds) {
+        val oldLayout = drawnLayout
+        val oldBounds = drawnBounds
+        drawnLayout = layout
+        drawnBounds = safeBounds
+        if (oldLayout == null || oldLayout.pageCount == 0 || layout.pageCount == 0) {
+            return@LaunchedEffect
+        }
+        if (oldLayout === layout && oldBounds == safeBounds) return@LaunchedEffect
+        if (externalAnchor != null) return@LaunchedEffect
+        val lineY = safeBounds.top + safeBounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
+        val oldLineY = oldBounds?.let { old ->
+            old.top + old.height * PdfContinuousGeometry.READING_LINE_FRACTION
+        } ?: lineY
+        val anchor = if (oldBounds != null) {
+            PdfContinuousGeometry.verticalAnchorAt(
+                oldLineY, oldLayout, zoom, scroll, oldBounds,
+            )
+        } else null
+        val fallback = PdfContinuousGeometry.currentPage(
+            oldLayout, zoom, scroll, oldBounds ?: safeBounds,
+        )?.let { PdfContinuousGeometry.VerticalAnchor(it, 0.5f) }
+        val target = anchor ?: fallback ?: return@LaunchedEffect
+        val centeredX = PdfContinuousGeometry.maxScroll(zoom, layout, safeBounds).x / 2f
+        scroll = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = target,
+            screenY = lineY,
+            layout = layout,
+            zoom = zoom,
+            bounds = safeBounds,
+            preservedScrollX = centeredX,
+        )
+        renderTick++
+    }
+
+
+    val animationScope = rememberCoroutineScope()
+    val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    // Click / key / auto-reader page turns slide the same continuous canvas one page at a
+    // time instead of going through the host page-table swap (which remounts and jumps).
+    fun smoothScrollToPage(targetPage: Int) {
+        if (layout.pageCount <= 0) return
+        val from = scroll
+        val target = targetPage.coerceIn(0, layout.pageCount - 1)
+        val to = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = PdfContinuousGeometry.VerticalAnchor(target, 0f),
+            screenY = safeBounds.top,
+            layout = layout,
+            zoom = zoom,
+            bounds = safeBounds,
+            preservedScrollX = scroll.x,
+        )
+        if (to == from) return
+        motionJob.value?.cancel()
+        motionJob.value = animationScope.launch {
+            try {
+                animate(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                ) { fraction, _ ->
+                    scroll = Offset(
+                        from.x + (to.x - from.x) * fraction,
+                        from.y + (to.y - from.y) * fraction,
+                    )
+                }
+            } finally {
+                renderTick++
+            }
+        }
+    }
+    fun currentPageForMotion(): Int =
+        PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds) ?: 0
+    fun turnPageInCanvas(direction: ReaderTurnDirection) {
+        val current = currentPageForMotion()
+        val target = if (direction == ReaderTurnDirection.NEXT) current + 1 else current - 1
+        if (target !in 0 until layout.pageCount) {
+            latestOnPageBoundary(direction)
+            return
+        }
+        smoothScrollToPage(target)
+    }
+    val latestTurnPage = rememberUpdatedState<(ReaderTurnDirection) -> Unit> { direction ->
+        turnPageInCanvas(direction)
+    }
+    LaunchedEffect(externalPageTurns) {
+        externalPageTurns?.collect { direction -> latestTurnPage.value(direction) }
     }
 
     // Automatic page turns follow the host's existing reader policy. While zoomed the page
@@ -281,7 +390,7 @@ fun PdfContinuousReaderSurface(
                 latestAutoPageStop()
                 break
             }
-            latestOnTapAction(ReaderTapAction.NEXT_PAGE)
+            smoothScrollToPage(current + 1)
         }
     }
 
@@ -291,14 +400,44 @@ fun PdfContinuousReaderSurface(
     // never waits for native rendering.
     LaunchedEffect(renderer, layout, visibleWindow, baseTick, anchorReady) {
         val current = renderer ?: return@LaunchedEffect
+        if (safeBounds.width > 0f && cacheWidthPx != safeBounds.width) {
+            baseCache.values.forEach { runCatching { it.recycle() } }
+            baseCache.clear()
+            detailTile?.bitmap?.let { runCatching { it.recycle() } }
+            detailTile = null
+            cacheWidthPx = safeBounds.width
+            baseTick++
+            return@LaunchedEffect
+        }
         if (!anchorReady || visibleWindow.isEmpty() ||
             safeBounds.width <= 0f || safeBounds.height <= 0f
         ) {
             return@LaunchedEffect
         }
         val index = visibleWindow.firstOrNull { it !in baseCache } ?: return@LaunchedEffect
-        val size = pageSizes.getOrNull(index) ?: return@LaunchedEffect
-        if (size.width <= 0f || size.height <= 0f) return@LaunchedEffect
+        val storedSize = pageSizes.getOrNull(index)?.takeIf {
+            it.width > 0f && it.height > 0f
+        }
+        val size = storedSize ?: withContext(Dispatchers.IO) {
+            runCatching { current.pageSize(index) }.getOrNull()
+        }
+        if (size == null || size.width <= 0f || size.height <= 0f) {
+            failed = true
+            delay(500)
+            baseTick++
+            return@LaunchedEffect
+        }
+        if (storedSize == null) {
+            val updatedSizes = pageSizes.copyOf()
+            updatedSizes[index] = size
+            pageSizes = updatedSizes
+            val updatedAspects = aspects.copyOf()
+            if (index in updatedAspects.indices) {
+                updatedAspects[index] = size.height / size.width
+                aspects = updatedAspects
+            }
+            return@LaunchedEffect
+        }
         val pageWidth = (safeBounds.width * BASE_RENDER_SCALE).roundToInt().coerceAtLeast(1)
         val pageHeight = (size.height / size.width * pageWidth).roundToInt().coerceAtLeast(1)
         val bitmap = renderRegionSafely(
@@ -307,12 +446,19 @@ fun PdfContinuousReaderSurface(
             region = RectF(0f, 0f, size.width, size.height),
             outWidth = pageWidth,
             outHeight = pageHeight,
-        ) ?: return@LaunchedEffect
+        )
+        if (bitmap == null) {
+            failed = true
+            delay(500)
+            baseTick++
+            return@LaunchedEffect
+        }
+        failed = false
         if (index !in baseCache) baseCache[index] = bitmap else bitmap.recycle()
-        while (baseCache.size > MAX_CACHED_BASE_PAGES) {
-            val victim = baseCache.keys.firstOrNull { it !in visibleWindow }
-                ?: baseCache.keys.firstOrNull()
-                ?: break
+        val protectedPages = visibleWindow.toSet()
+        val cacheLimit = maxOf(MAX_CACHED_BASE_PAGES, minOf(protectedPages.size, MAX_VISIBLE_CACHED_PAGES))
+        while (baseCache.size > cacheLimit) {
+            val victim = baseCache.keys.firstOrNull { it !in protectedPages } ?: break
             baseCache.remove(victim)?.let { runCatching { it.recycle() } }
         }
         baseTick++
@@ -362,7 +508,7 @@ fun PdfContinuousReaderSurface(
             outHeight = outHeight,
         ) ?: return@LaunchedEffect
         detailTile?.bitmap?.let { runCatching { it.recycle() } }
-        detailTile = ContinuousPdfTile(bitmap, center, region)
+        detailTile = ContinuousPdfTile(bitmap, center, region, safeBounds.width)
     }
 
     // derivedStateOf keeps scroll/zoom changes out of composition: only a visible page
@@ -381,19 +527,20 @@ fun PdfContinuousReaderSurface(
     }
 
     val decay = rememberSplineBasedDecay<Float>()
-    val animationScope = rememberCoroutineScope()
     var pendingTap by remember { mutableStateOf<Pair<Offset, Long>?>(null) }
     var lastTapAt by remember { mutableStateOf(0L) }
-    var flingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     LaunchedEffect(pendingTap) {
         val tap = pendingTap ?: return@LaunchedEffect
         delay(DOUBLE_TAP_INTERVAL_MS)
         if (pendingTap == tap) {
             pendingTap = null
-            latestOnTapAction(
-                latestTapActionGrid.actionAt(tap.first.x, tap.first.y, viewport.width, viewport.height)
-            )
+            val action = latestTapActionGrid.actionAt(tap.first.x, tap.first.y, viewport.width, viewport.height)
+            when (action) {
+                ReaderTapAction.NEXT_PAGE -> turnPageInCanvas(ReaderTurnDirection.NEXT)
+                ReaderTapAction.PREVIOUS_PAGE -> turnPageInCanvas(ReaderTurnDirection.PREVIOUS)
+                else -> latestOnTapAction(action)
+            }
         }
     }
 
@@ -410,7 +557,7 @@ fun PdfContinuousReaderSurface(
                     // wait for the next real press; awaitFirstDown returns at the end of the
                     // previous gesture, so stopping the fling here would kill inertia at lift.
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    flingJob?.cancel()
+                    motionJob.value?.cancel()
                     latestOnInteraction()
                     pendingTap = null
                     val nowAtDown = System.currentTimeMillis()
@@ -513,7 +660,7 @@ fun PdfContinuousReaderSurface(
                                         val speed = vector.getDistance()
                                         if (speed > 1f) {
                                             val unit = vector / speed
-                                            flingJob = animationScope.launch {
+                                            motionJob.value = animationScope.launch {
                                                 try {
                                                     var lastValue = 0f
                                                     Animatable(0f).animateDecay(speed, decay) {
@@ -548,7 +695,7 @@ fun PdfContinuousReaderSurface(
             val visible = PdfContinuousGeometry.visiblePages(
                 layout, zoom, scroll, safeBounds, extraPages = 1,
             )
-            if (!visible.isEmpty()) {
+            if (!visible.isEmpty() && cacheWidthPx == safeBounds.width) {
                 for (index in visible) {
                     val bitmap = baseCache[index] ?: continue
                     if (bitmap.isRecycled) continue
@@ -567,7 +714,9 @@ fun PdfContinuousReaderSurface(
                 }
             }
             val tile = detailTile
-            if (tile != null && !tile.bitmap.isRecycled) {
+            if (tile != null && !tile.bitmap.isRecycled &&
+                tile.widthPx == safeBounds.width
+            ) {
                 val pageRect = PdfContinuousGeometry.pageScreenRect(
                     tile.pageIndex, layout, zoom, scroll, safeBounds,
                 )
