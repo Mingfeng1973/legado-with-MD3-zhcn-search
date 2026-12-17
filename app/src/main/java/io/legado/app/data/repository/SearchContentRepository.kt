@@ -329,10 +329,10 @@ class SearchContentRepository(
                 match = match.next()
             }
         } else {
-            var index = content.indexOf(pattern)
-            while (index >= 0) {
-                positions.add(SearchMatch(index, pattern.length))
-                index = content.indexOf(pattern, index + pattern.length)
+            // 全文搜索与书架简繁通搜一致：关键词与正文按简体归一后匹配，
+            // 但返回的偏移仍是原文偏移，保证高亮和阅读页跳转不变。
+            ChineseUtils.findVariantRanges(content, pattern).forEach { match ->
+                positions.add(SearchMatch(match.start, match.endExclusive - match.start))
             }
         }
         return positions
