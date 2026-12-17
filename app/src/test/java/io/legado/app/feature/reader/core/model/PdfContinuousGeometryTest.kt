@@ -342,4 +342,50 @@ class PdfContinuousGeometryTest {
         assertTrue(PdfContinuousGeometry.PREFETCH_EXTRA_PAGES >= 3)
     }
 
+    @Test
+    fun fillingMeasuredAspectsKeepsTheReadingPageFraction() {
+        val estimated = FloatArray(6) { PdfContinuousGeometry.DEFAULT_PAGE_ASPECT }
+        val measured = estimated.copyOf().also { it[2] = 1.35f; it[3] = 0.7f }
+        val before = PdfContinuousGeometry.layout(estimated, bounds.width)
+        val after = PdfContinuousGeometry.layout(measured, bounds.width)
+        val lineY = bounds.top + bounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
+        val beforeScroll = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = PdfContinuousGeometry.VerticalAnchor(3, 0.35f),
+            screenY = lineY,
+            layout = before,
+            zoom = 1f,
+            bounds = bounds,
+            preservedScrollX = 0f,
+        )
+        val anchor = PdfContinuousGeometry.verticalAnchorAt(
+            lineY, before, 1f, beforeScroll, bounds,
+        )!!
+        assertEquals(3, anchor.pageIndex)
+        val afterScroll = PdfContinuousGeometry.scrollForVerticalAnchor(
+            anchor = anchor,
+            screenY = lineY,
+            layout = after,
+            zoom = 1f,
+            bounds = bounds,
+            preservedScrollX = 0f,
+        )
+        val restored = PdfContinuousGeometry.verticalAnchorAt(
+            lineY, after, 1f, afterScroll, bounds,
+        )!!
+        assertEquals(3, restored.pageIndex)
+        assertEquals(anchor.pageFraction, restored.pageFraction, 1e-3f)
+    }
+
+    @Test
+    fun initialAspectFallbackDoesNotCollapseTheDocument() {
+        val estimated = PdfContinuousGeometry.layout(FloatArray(3) {
+            PdfContinuousGeometry.DEFAULT_PAGE_ASPECT
+        }, bounds.width)
+        assertTrue(estimated.totalHeight > 0f)
+        assertEquals(3, estimated.pageCount)
+        assertEquals(0, PdfContinuousGeometry.currentPage(
+            estimated, 1f, Offset.Zero, bounds,
+        ))
+    }
+
 }
