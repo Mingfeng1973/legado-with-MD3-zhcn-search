@@ -10,7 +10,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      VERSION_TAG: v3.26.35-md3-zhcn-v41
+      VERSION_TAG: v3.26.35-md3-zhcn-v42
     steps:
       - uses: actions/checkout@v5
         with:
@@ -50,7 +50,7 @@ jobs:
           chmod +x gradlew
           bash scripts/run-gradle-with-retry.sh ./gradlew assembleAppCoreNoR8 -PenableAbiSplits=false --no-daemon --no-configuration-cache
         env:
-          COMMIT_NUMBER: 105
+          COMMIT_NUMBER: 106
           APP_VERSION_NAME: 3.26.35
 
       - name: Verify APK
