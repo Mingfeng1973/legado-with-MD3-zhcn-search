@@ -60,8 +60,10 @@ jobs:
         id: apk
         run: |
           APK=$(find app/build/outputs/apk -name "*.apk" | head -1)
-          echo "path=$APK" >> $GITHUB_OUTPUT
-          echo "APK path: $APK"
+          OUT="legado-md3-zhcn-v33.apk"
+          cp "$APK" "app/build/outputs/apk/$OUT"
+          echo "path=app/build/outputs/apk/$OUT" >> $GITHUB_OUTPUT
+          echo "APK path: $OUT"
 
       - name: Publish Release with APK
         uses: softprops/action-gh-release@v2
