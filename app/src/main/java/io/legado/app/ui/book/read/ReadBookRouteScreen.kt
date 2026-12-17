@@ -76,7 +76,7 @@ import io.legado.app.constant.BookType
 import io.legado.app.constant.ReadMenuBlurMode
 import io.legado.app.feature.reader.ReaderBackgroundSurface
 import io.legado.app.feature.reader.ReaderCanvasSurface
-import io.legado.app.feature.reader.PdfZoomReaderSurface
+import io.legado.app.feature.reader.PdfContinuousReaderSurface
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.model.ReaderElement
 import io.legado.app.help.book.isPdf
@@ -756,9 +756,8 @@ fun ReadBookRouteScreen(
                 if (isPdfBook) {
                     val pdfImage = displayedReaderPageWindow?.current?.elements
                         ?.firstOrNull { it is ReaderElement.Image } as? ReaderElement.Image
-                    val pdfPage = pdfImage?.source?.trim('"')?.toIntOrNull()
-                        ?: ((displayedReaderPageWindow?.current?.id?.chapterIndex ?: 0) * 10)
-                    PdfZoomReaderSurface(
+                    val pdfPage = pdfImage?.source?.trim('"')?.toIntOrNull() ?: -1
+                    PdfContinuousReaderSurface(
                         book = state.book!!,
                         pageIndex = pdfPage,
                         tapActionGrid = readerTapActionGrid,
@@ -777,10 +776,9 @@ fun ReadBookRouteScreen(
                                 controller.hasNextComposeChapter(),
                             )
                         },
-                        onLongPress = { offset ->
-                            pdfImage?.source?.let { src ->
-                                controller.onImageLongPress(offset.x, offset.y, src)
-                            }
+                        onPageChanged = controller::onComposePdfPageChanged,
+                        onLongPress = { targetPage, offset ->
+                            controller.onImageLongPress(offset.x, offset.y, targetPage.toString())
                         },
                         onTapAction = { action ->
                             when (action) {
