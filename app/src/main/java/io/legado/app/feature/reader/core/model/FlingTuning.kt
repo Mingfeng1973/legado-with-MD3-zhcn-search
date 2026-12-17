@@ -1,0 +1,102 @@
+package io.legado.app.feature.reader.core.model
+
+import android.content.Context
+import android.content.SharedPreferences
+import splitties.init.appCtx
+
+/**
+ * 测试版滑动惯性参数：初速度倍率、最低初速度、最高初速度。
+ * PDF 连续画布与电子书滚动共用。面板修改后立即生效并在重启后保留；
+ * 确认手感后应把这些值固定为代码默认值并移除调试浮窗。
+ */
+object FlingTuning {
+    private const val PREFS = "fling_tuning"
+    private const val KEY_GAIN = "gain"
+    private const val KEY_MIN = "min_speed"
+    private const val KEY_MAX = "max_speed"
+
+    const val MIN_GAIN = 0.4f
+    const val MAX_GAIN = 3.0f
+    const val MIN_FLOOR = 0f
+    const val MAX_FLOOR = 3000f
+    const val MIN_CEIL = 2000f
+    const val MAX_CEIL = 20000f
+    const val DEFAULT_GAIN = 1.8f
+    const val DEFAULT_MIN_SPEED = 1100f
+    const val DEFAULT_MAX_SPEED = 12000f
+    /** 测试期显示阅读页悬浮调参按钮；确认参数后应设回 false 并移除面板。 */
+    const val TEST_PANEL_ENABLED = true
+
+    private fun prefs(): SharedPreferences? = runCatching {
+        appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }.getOrNull()
+
+    // Keep the hot gesture path off SharedPreferences disk reads. Values are loaded
+    // once and updated as the test panel moves.
+    private var loaded = false
+    private var cachedGain = DEFAULT_GAIN
+    private var cachedMin = DEFAULT_MIN_SPEED
+    private var cachedMax = DEFAULT_MAX_SPEED
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        val p = prefs() ?: return
+        cachedGain = p.getFloat(KEY_GAIN, DEFAULT_GAIN)
+            .coerceIn(MIN_GAIN, MAX_GAIN)
+        cachedMin = p.getFloat(KEY_MIN, DEFAULT_MIN_SPEED)
+            .coerceIn(MIN_FLOOR, MAX_FLOOR)
+        cachedMax = p.getFloat(KEY_MAX, DEFAULT_MAX_SPEED)
+            .coerceIn(MIN_CEIL, MAX_CEIL)
+        loaded = true
+    }
+
+    var gain: Float
+        get() { ensureLoaded(); return cachedGain }
+        set(value) {
+            ensureLoaded()
+            cachedGain = value.coerceIn(MIN_GAIN, MAX_GAIN)
+            prefs()?.edit()?.putFloat(KEY_GAIN, cachedGain)?.apply()
+        }
+
+    var minSpeed: Float
+        get() { ensureLoaded(); return cachedMin }
+        set(value) {
+            ensureLoaded()
+            cachedMin = value.coerceIn(MIN_FLOOR, MAX_FLOOR)
+            prefs()?.edit()?.putFloat(KEY_MIN, cachedMin)?.apply()
+        }
+
+    var maxSpeed: Float
+        get() { ensureLoaded(); return cachedMax }
+        set(value) {
+            ensureLoaded()
+            cachedMax = value.coerceIn(MIN_CEIL, MAX_CEIL)
+            prefs()?.edit()?.putFloat(KEY_MAX, cachedMax)?.apply()
+        }
+
+    fun tunedSpeed(rawSpeed: Float): Float = calculate(
+        rawSpeed = rawSpeed,
+        gain = gain,
+        minSpeed = minSpeed,
+        maxSpeed = maxSpeed,
+    )
+
+    /** Pure calculation (also usable by JVM tests without Android context). */
+    fun calculate(rawSpeed: Float, gain: Float, minSpeed: Float, maxSpeed: Float): Float {
+        if (!rawSpeed.isFinite() || rawSpeed <= 1f) return 0f
+        val safeMax = maxSpeed.coerceAtLeast(minSpeed)
+        return (rawSpeed * gain).coerceIn(minSpeed, safeMax)
+    }
+
+    fun resetDefaults() {
+        cachedGain = DEFAULT_GAIN
+        cachedMin = DEFAULT_MIN_SPEED
+        cachedMax = DEFAULT_MAX_SPEED
+        loaded = true
+        prefs()?.edit()
+            ?.putFloat(KEY_GAIN, DEFAULT_GAIN)
+            ?.putFloat(KEY_MIN, DEFAULT_MIN_SPEED)
+            ?.putFloat(KEY_MAX, DEFAULT_MAX_SPEED)
+            ?.apply()
+    }
+}
