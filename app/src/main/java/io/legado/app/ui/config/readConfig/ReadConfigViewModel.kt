@@ -139,6 +139,9 @@ private fun ReadConfigIntent.toSettingsTransform(): (ReadSettings) -> ReadSettin
     is ReadConfigIntent.ReadingAnchorChanged -> { settings -> settings.copy(readingAnchorEnabled = value) }
     is ReadConfigIntent.ReadAloudDetachReminderChanged -> { settings -> settings.copy(readAloudDetachReminderEnabled = value) }
     is ReadConfigIntent.SelectTextChanged -> { settings -> settings.copy(selectText = value) }
+    is ReadConfigIntent.SelectionMagnifierZoomChanged -> {
+        settings -> settings.copy(selectionMagnifierZoom = value.coerceIn(1f, 4f))
+    }
     is ReadConfigIntent.NoAnimScrollPageChanged -> { settings -> settings.copy(noAnimScrollPage = value) }
     is ReadConfigIntent.ClickImgWayChanged -> { settings -> settings.copy(clickImgWay = value) }
     is ReadConfigIntent.OptimizeRenderChanged -> { settings -> settings.copy(optimizeRender = value) }
@@ -210,6 +213,7 @@ private fun ReadSettings.toUiState(
         readingAnchorEnabled = readingAnchorEnabled,
         readAloudDetachReminderEnabled = readAloudDetachReminderEnabled,
         selectText = selectText,
+        selectionMagnifierZoom = selectionMagnifierZoom,
         noAnimScrollPage = noAnimScrollPage,
         clickImgWay = clickImgWay,
         optimizeRender = optimizeRender,
