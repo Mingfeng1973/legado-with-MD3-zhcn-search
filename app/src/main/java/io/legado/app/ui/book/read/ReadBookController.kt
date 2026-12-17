@@ -73,6 +73,7 @@ import io.legado.app.model.ParagraphBubbleRenderer
 import io.legado.app.model.ParagraphBubbleSource
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
+import io.legado.app.model.localBook.PdfFile
 import io.legado.app.model.ReadSessionState
 import io.legado.app.model.analyzeRule.AnalyzeRule
 import io.legado.app.model.analyzeRule.AnalyzeRule.Companion.setChapter
@@ -534,6 +535,7 @@ class ReadBookController(
     /** 归因用：含阅读位置的页是否已成形，用于只标记一次目标页埋点。 */
     private var targetPageFormed = false
     private var directReaderPageIndex: Int? = null
+    private var composePdfProgressJob: Job? = null
     private val menuMutex = Mutex()
     @Volatile
     private var cachedActionMenuItems: List<ActionMenuItem>? = null
@@ -3081,6 +3083,68 @@ class ReadBookController(
      */
     fun hasNextComposeChapter(): Boolean =
         ReadBook.durChapterIndex < ReadBook.simulatedChapterSize - 1
+
+    /**
+     * Continuous PDF scroll reported the page at the viewport center. Keep reading position,
+     * page window, progress and chapter state aligned with what the user actually sees.
+     * PDF chapters hold [PdfFile.PAGE_SIZE] pages and images appear in page order, so each
+     * local PDF page maps to image chapterPosition `localPage * 2` in the local layout.
+     */
+    fun onComposePdfPageChanged(pageIndex: Int) {
+        if (pageIndex < 0) return
+        val pages = directReaderPages
+        val match = pages.indexOfFirst { page ->
+            page.elements.any { element ->
+                element is ReaderElement.Image &&
+                    element.source.trim('"').toIntOrNull() == pageIndex
+            }
+        }
+        if (match >= 0) {
+            composePdfProgressJob?.cancel()
+            val page = pages[match]
+            val targetChapter = page.id.chapterIndex
+            if (targetChapter != ReadBook.durChapterIndex) {
+                ReadBook.openChapter(
+                    index = targetChapter,
+                    durChapterPos = ReaderPageNavigator.pageStart(page),
+                    upContent = false,
+                )
+                pageChanged = true
+                return
+            }
+            if (match == directReaderPageIndex) return
+            directReaderPageIndex = match
+            commitManualReaderPage(match)
+            publishDirectReaderWindow(match)
+            pageChanged = true
+            viewModel.startBackupJob()
+            return
+        }
+        val targetChapter = pageIndex / PdfFile.PAGE_SIZE
+        val localPage = pageIndex % PdfFile.PAGE_SIZE
+        val position = ReadBook.readerPagination(targetChapter)?.pageStart(localPage)
+            ?: (localPage * 2)
+        if (targetChapter != ReadBook.durChapterIndex) {
+            composePdfProgressJob?.cancel()
+            ReadBook.openChapter(
+                index = targetChapter,
+                durChapterPos = position,
+                upContent = false,
+            )
+            pageChanged = true
+            return
+        }
+        if (position == ReadBook.durChapterPos) return
+        ReadBook.updateReadingPosition(position, publish = false)
+        pageChanged = true
+        composePdfProgressJob?.cancel()
+        composePdfProgressJob = activity.lifecycleScope.launch {
+            delay(300)
+            ReadBook.onComposeManualPageCommitted()
+            viewModel.startBackupJob()
+        }
+    }
+
 
     fun hasPreviousComposeChapter(): Boolean = ReadBook.durChapterIndex > 0
 
