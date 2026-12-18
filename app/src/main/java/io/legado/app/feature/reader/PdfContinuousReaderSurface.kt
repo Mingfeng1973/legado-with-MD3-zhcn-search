@@ -325,6 +325,12 @@ fun PdfContinuousReaderSurface(
         PdfContinuousGeometry.layout(aspects, safeBounds.width)
     }
 
+    // Hand gestures must not be cancelled by background page-size measurement: the
+    // measured aspect batches reorganise the layout several times while a large PDF
+    // opens. Reading the latest layout each loop keeps one stable touch/fling coroutine.
+    val latestGestureLayout by rememberUpdatedState(layout)
+    val latestGestureBounds by rememberUpdatedState(safeBounds)
+
     var zoom by remember(book.bookUrl) { mutableFloatStateOf(1f) }
     var scroll by remember(book.bookUrl) { mutableStateOf(Offset.Zero) }
     var externalAnchor by remember(book.bookUrl) { mutableStateOf<Int?>(pageIndex.takeIf { it >= 0 }) }
@@ -391,6 +397,11 @@ fun PdfContinuousReaderSurface(
         }
         if (oldLayout === layout && oldBounds == safeBounds) return@LaunchedEffect
         if (externalAnchor != null) return@LaunchedEffect
+        // While the finger/fling is active, the user's own scroll position must win.
+        // Re-anchoring on a background measurement batch would visibly jump the screen
+        // and cancel the sense of motion. Leave scroll untouched during the gesture;
+        // the next stable layout change will anchor correctly.
+        if (userInteracting || motionJob.value?.isActive == true) return@LaunchedEffect
         val lineY = safeBounds.top + safeBounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
         val oldLineY = oldBounds?.let { old ->
             old.top + old.height * PdfContinuousGeometry.READING_LINE_FRACTION
@@ -419,7 +430,10 @@ fun PdfContinuousReaderSurface(
 
     val animationScope = rememberCoroutineScope()
     val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    LaunchedEffect(layout, safeBounds) {
+    // A changed aspect layout is a background measurement result, not a viewport
+    // change. Cancelling the fling here made the screen jump every time a 16-page
+    // measurement batch landed. Only a real bounds/rotation change stops motion.
+    LaunchedEffect(safeBounds) {
         motionJob.value?.cancel()
     }
 
@@ -789,7 +803,7 @@ fun PdfContinuousReaderSurface(
             .clipToBounds()
             .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
             .semantics { contentDescription = surfaceDescription }
-            .pointerInput(book.bookUrl, layout, safeBounds) {
+            .pointerInput(book.bookUrl) {
                 awaitEachGesture {
                     // wait for the next real press; awaitFirstDown returns at the end of the
                     // previous gesture, so stopping the fling here would kill inertia at lift.
@@ -812,7 +826,8 @@ fun PdfContinuousReaderSurface(
                         if (!moved && !longPressed) {
                             longPressed = true
                             val target = PdfContinuousGeometry.pageAtScreenPoint(
-                                down.position, layout, zoom, scroll, safeBounds,
+                                down.position, latestGestureLayout.value,
+                                zoom, scroll, latestGestureBounds.value,
                             )
                             if (target != null) latestOnLongPress(target, down.position)
                         }
@@ -839,8 +854,8 @@ fun PdfContinuousReaderSurface(
                                     moved = true
                                     longPressJob.cancel()
                                     val changed = PdfContinuousGeometry.transformGesture(
-                                        layout = layout,
-                                        bounds = safeBounds,
+                                        layout = latestGestureLayout.value,
+                                        bounds = latestGestureBounds.value,
                                         zoom = zoom,
                                         scroll = scroll,
                                         zoomChange = zoomChange,
@@ -860,7 +875,8 @@ fun PdfContinuousReaderSurface(
                                         scrollingDirection = if (delta.y < 0f) 1 else -1
                                     }
                                     scroll = PdfContinuousGeometry.clampScroll(
-                                        scroll - delta, layout, zoom, safeBounds,
+                                        scroll - delta, latestGestureLayout.value,
+                                        zoom, latestGestureBounds.value,
                                     )
                                 }
                                 tracker.addPosition(change.uptimeMillis, change.position)
@@ -878,8 +894,8 @@ fun PdfContinuousReaderSurface(
                                             PdfContinuousGeometry.DOUBLE_TAP_ZOOM
                                         }
                                         val changed = PdfContinuousGeometry.zoomTo(
-                                            layout = layout,
-                                            bounds = safeBounds,
+                                            layout = latestGestureLayout.value,
+                                            bounds = latestGestureBounds.value,
                                             zoom = zoom,
                                             scroll = scroll,
                                             targetZoom = targetZoom,
@@ -914,7 +930,8 @@ fun PdfContinuousReaderSurface(
                                                         }
                                                         scroll = PdfContinuousGeometry.clampScroll(
                                                             scroll - unit * travelled,
-                                                            layout, zoom, safeBounds,
+                                                            latestGestureLayout.value,
+                                                            zoom, latestGestureBounds.value,
                                                         )
                                                     }
                                                 } finally {
