@@ -406,8 +406,13 @@ class PdfContinuousGeometryTest {
         val candidates = PdfContinuousGeometry.prefetchCandidates(
             five, 1f, scroll, bounds, cached = emptySet(), extraPages = 2, direction = -1,
         )
-        assertTrue(candidates.indexOf(1) < candidates.indexOf(3))
+        // The already-visible page (3) must finish before off-screen prefetch (1),
+        // otherwise the entering edge stays blank while the worker pre-renders ahead.
+        assertTrue(candidates.indexOf(2) < candidates.indexOf(3))
+        assertTrue(candidates.indexOf(3) < candidates.indexOf(1))
         assertTrue(candidates.indexOf(1) < candidates.indexOf(4))
+        // Entering top edge (page 2) comes before the other visible page (3).
+        assertTrue(candidates.indexOf(2) < candidates.indexOf(3))
     }
 
     @Test
