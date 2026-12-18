@@ -10,6 +10,8 @@ import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -17,7 +19,14 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +48,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -45,8 +59,6 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import io.legado.app.R
@@ -181,6 +193,15 @@ fun PdfContinuousReaderSurface(
     val previewCache = remember(book.bookUrl) { mutableMapOf<Int, Bitmap>() }
     var scrollingDirection by remember(book.bookUrl) { mutableIntStateOf(0) }
     var userInteracting by remember(book.bookUrl) { mutableStateOf(false) }
+    // Optional horizontal lock for sideways panned PDFs: reading is vertical, so a
+    // diagonal swipe must not shift the page left/right. Pinch zoom still works while
+    // locked, and unlocking restores ordinary panning.
+    var horizontalPanLocked by rememberSaveable(book.bookUrl) { mutableStateOf(false) }
+    // Pixels for the lock button. Computed in composition so the pointerInput block can
+    // exclude its hit area without reading LocalDensity from a non-composable scope.
+    val lockButtonDensity = androidx.compose.ui.platform.LocalDensity.current
+    val lockButtonSizePx = with(lockButtonDensity) { 44.dp.toPx() }
+    val lockButtonMarginPx = with(lockButtonDensity) { 14.dp.toPx() }
     val baseCacheBudgetBytes = remember(book.bookUrl) {
         // Keep enough full-width pages to cover the visible range plus several prefetched
         // pages, without taking a fixed large share of a small device heap.
@@ -961,6 +982,24 @@ fun PdfContinuousReaderSurface(
                     // wait for the next real press; awaitFirstDown returns at the end of the
                     // previous gesture, so stopping the fling here would kill inertia at lift.
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // The button is a sibling overlay inside this Box, so ignore a press on
+                    // its circle and let clickable handle it; otherwise the page-level
+                    // handler can fire a tap turn/menu at the same time.
+                    val buttonSizePx = lockButtonSizePx
+                    val buttonMarginPx = lockButtonMarginPx
+                    val downBounds = latestGestureBounds.value
+                    val buttonLeft = downBounds.right - buttonMarginPx - buttonSizePx
+                    val buttonTop = downBounds.bottom - buttonMarginPx - buttonSizePx
+                    if (down.position.x in buttonLeft..(downBounds.right - buttonMarginPx) &&
+                        down.position.y in buttonTop..(downBounds.bottom - buttonMarginPx)
+                    ) {
+                        latestOnInteraction()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) break
+                        }
+                        return@awaitEachGesture
+                    }
                     motionJob.value?.cancel()
                     userInteracting = true
                     // A finger down overrides any host page waiting to be applied.
@@ -1018,7 +1057,17 @@ fun PdfContinuousReaderSurface(
                                         centroid = centroid,
                                     )
                                     zoom = changed.first
-                                    scroll = changed.second
+                                    scroll = if (horizontalPanLocked) {
+                                        // Two-finger zoom must not smuggle the page sideways;
+                                        // keep the current horizontal offset and let only the
+                                        // vertical anchor follow the pinch.
+                                        PdfContinuousGeometry.clampScroll(
+                                            changed.second.copy(x = scroll.x),
+                                            latestGestureLayout.value,
+                                            changed.first,
+                                            latestGestureBounds.value,
+                                        )
+                                    } else changed.second
                                 }
                             } else {
                                 val delta = change.positionChange()
@@ -1030,7 +1079,10 @@ fun PdfContinuousReaderSurface(
                                         scrollingDirection = if (delta.y < 0f) 1 else -1
                                     }
                                     scroll = PdfContinuousGeometry.clampScroll(
-                                        scroll - delta, latestGestureLayout.value,
+                                        scroll - if (horizontalPanLocked) {
+                                            Offset(0f, delta.y)
+                                        } else delta,
+                                        latestGestureLayout.value,
                                         zoom, latestGestureBounds.value,
                                     )
                                 }
@@ -1057,7 +1109,14 @@ fun PdfContinuousReaderSurface(
                                             anchorScreen = down.position,
                                         )
                                         zoom = changed.first
-                                        scroll = changed.second
+                                        scroll = if (horizontalPanLocked) {
+                                            PdfContinuousGeometry.clampScroll(
+                                                changed.second.copy(x = scroll.x),
+                                                latestGestureLayout.value,
+                                                changed.first,
+                                                latestGestureBounds.value,
+                                            )
+                                        } else changed.second
                                         renderTick++
                                     } else {
                                         lastTapAt = System.currentTimeMillis()
@@ -1072,8 +1131,10 @@ fun PdfContinuousReaderSurface(
                                         }
                                         val rawSpeed = vector.getDistance()
                                         val speed = FlingTuning.tunedSpeed(rawSpeed)
-                                        if (speed > 0f) {
-                                            val unit = vector / rawSpeed
+                                        val unit = if (rawSpeed > 0f) vector / rawSpeed else Offset.Zero
+                                        // A purely sideways flick while locked must not even start
+                                        // vertical motion; a diagonal flick keeps only its y part.
+                                        if (speed > 0f && (!horizontalPanLocked || unit.y != 0f)) {
                                             motionJob.value = animationScope.launch {
                                                 try {
                                                     var lastValue = 0f
@@ -1084,7 +1145,9 @@ fun PdfContinuousReaderSurface(
                                                             scrollingDirection = if (unit.y < 0f) 1 else -1
                                                         }
                                                         scroll = PdfContinuousGeometry.clampScroll(
-                                                            scroll - unit * travelled,
+                                                            scroll - if (horizontalPanLocked) {
+                                                                Offset(0f, unit.y * travelled)
+                                                            } else unit * travelled,
                                                             latestGestureLayout.value,
                                                             zoom, latestGestureBounds.value,
                                                         )
@@ -1178,6 +1241,56 @@ fun PdfContinuousReaderSurface(
             )
         } else if (!failed && baseCache.isEmpty() && previewCache.isEmpty() && detailTile == null) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+        }
+        // PDF-only floating control at the bottom-right of the page area. It is a
+        // sibling of the gesture Canvas, so taps on it never become page drags/turns.
+        // The state is saveable per book, so rotation keeps the chosen lock.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = with(lockButtonDensity) {
+                        contentPaddingRight.toDp() + 14.dp
+                    },
+                    bottom = with(lockButtonDensity) {
+                        contentPaddingBottom.toDp() + 14.dp
+                    },
+                )
+                .size(44.dp)
+                .background(
+                    color = Color(0xCC222222),
+                    shape = CircleShape,
+                )
+                .border(
+                    width = if (horizontalPanLocked) 1.5.dp else 0.5.dp,
+                    color = if (horizontalPanLocked) Color(0xFFFFC857) else Color(0x66FFFFFF),
+                    shape = CircleShape,
+                )
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (horizontalPanLocked) "允许左右滑动" else "锁定左右滑动",
+                ) {
+                    horizontalPanLocked = !horizontalPanLocked
+                }
+                .semantics {
+                    contentDescription = if (horizontalPanLocked) "允许左右滑动" else "锁定左右滑动"
+                },
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (horizontalPanLocked) {
+                        Icons.Filled.Lock
+                    } else {
+                        Icons.Filled.SwapHoriz
+                    },
+                    contentDescription = null,
+                    tint = if (horizontalPanLocked) Color(0xFFFFC857) else Color.White,
+                    modifier = Modifier.size(23.dp),
+                )
+            }
         }
     }
 }
