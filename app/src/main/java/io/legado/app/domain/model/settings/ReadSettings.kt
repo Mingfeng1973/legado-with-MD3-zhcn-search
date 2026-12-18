@@ -55,6 +55,8 @@ data class ReadSettings(
     val noAnimScrollPage: Boolean = false,
     val clickImgWay: String = "2",
     val optimizeRender: Boolean = false,
+    /** 显示滑动参数调试浮窗（测试版）。 */
+    val showFlingTuningPanel: Boolean = false,
     val disableReturnKey: Boolean = false,
     val expandTextMenu: Boolean = false,
     val showSelectMenuIcon: Boolean = true,
