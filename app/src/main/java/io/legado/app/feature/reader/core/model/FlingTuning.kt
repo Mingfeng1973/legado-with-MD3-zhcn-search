@@ -2,6 +2,7 @@ package io.legado.app.feature.reader.core.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.legado.app.help.config.AppConfigStore
 import splitties.init.appCtx
 
 /**
@@ -24,18 +25,18 @@ object FlingTuning {
     const val MAX_FLOOR = 3000f
     const val MIN_CEIL = 2000f
     const val MAX_CEIL = 20000f
-    const val DEFAULT_GAIN = 1.8f
-    const val DEFAULT_MIN_SPEED = 1100f
-    const val DEFAULT_MAX_SPEED = 12000f
+    const val DEFAULT_GAIN = 2.0f
+    const val DEFAULT_MIN_SPEED = 0f
+    const val DEFAULT_MAX_SPEED = 20000f
     const val MIN_FRICTION = 0.3f
     const val MAX_FRICTION = 3.0f
     const val MIN_THRESHOLD = 0.5f
     const val MAX_THRESHOLD = 20f
     const val DECAY_SPLINE = 0
     const val DECAY_EXPONENTIAL = 1
-    const val DEFAULT_DECAY = DECAY_SPLINE
-    const val DEFAULT_FRICTION = 0.82f
-    const val DEFAULT_THRESHOLD = 1f
+    const val DEFAULT_DECAY = DECAY_EXPONENTIAL
+    const val DEFAULT_FRICTION = 0.3f
+    const val DEFAULT_THRESHOLD = 10f
     /** 测试期显示阅读页悬浮调参按钮；确认参数后应设回 false 并移除面板。 */
     const val TEST_PANEL_ENABLED = true
 
@@ -132,6 +133,15 @@ object FlingTuning {
         val safeMax = maxSpeed.coerceAtLeast(minSpeed)
         return (rawSpeed * gain).coerceIn(minSpeed, safeMax)
     }
+
+    /** User setting: show the floating tuning panel in the reader (reads DataStore). */
+    var panelVisible: Boolean
+        get() = runCatching { AppConfigStore.getBoolean(PANEL_KEY) ?: false }.getOrDefault(false)
+        set(value) {
+            runCatching { AppConfigStore.putBoolean(PANEL_KEY, value) }
+        }
+
+    private const val PANEL_KEY = io.legado.app.constant.PreferKey.showFlingTuningPanel
 
     fun resetDefaults() {
         cachedGain = DEFAULT_GAIN
