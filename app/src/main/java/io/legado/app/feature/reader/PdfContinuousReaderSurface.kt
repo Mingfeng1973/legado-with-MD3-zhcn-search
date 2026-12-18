@@ -328,8 +328,8 @@ fun PdfContinuousReaderSurface(
     // Hand gestures must not be cancelled by background page-size measurement: the
     // measured aspect batches reorganise the layout several times while a large PDF
     // opens. Reading the latest layout each loop keeps one stable touch/fling coroutine.
-    val latestGestureLayout by rememberUpdatedState(layout)
-    val latestGestureBounds by rememberUpdatedState(safeBounds)
+    val latestGestureLayout = rememberUpdatedState(layout)
+    val latestGestureBounds = rememberUpdatedState(safeBounds)
 
     var zoom by remember(book.bookUrl) { mutableFloatStateOf(1f) }
     var scroll by remember(book.bookUrl) { mutableStateOf(Offset.Zero) }
@@ -387,6 +387,8 @@ fun PdfContinuousReaderSurface(
     // the reading line instead of keeping raw scroll pixels from the old layout.
     var drawnLayout by remember(book.bookUrl) { mutableStateOf<PdfContinuousGeometry.Layout?>(null) }
     var drawnBounds by remember(book.bookUrl) { mutableStateOf<Rect?>(null) }
+    val animationScope = rememberCoroutineScope()
+    val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     LaunchedEffect(layout, safeBounds) {
         val oldLayout = drawnLayout
         val oldBounds = drawnBounds
@@ -428,8 +430,6 @@ fun PdfContinuousReaderSurface(
     }
 
 
-    val animationScope = rememberCoroutineScope()
-    val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // A changed aspect layout is a background measurement result, not a viewport
     // change. Cancelling the fling here made the screen jump every time a 16-page
     // measurement batch landed. Only a real bounds/rotation change stops motion.
