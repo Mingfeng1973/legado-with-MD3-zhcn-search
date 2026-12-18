@@ -439,6 +439,11 @@ fun ReaderCanvasSurface(
     // 滚动跨页折算标志：applyScrollResult 完成一次同步换窗后置位，由 current.id
     // 效应消费——据此区分"自己跨页"与"外部换窗"，后者才把滚动偏移归零。
     var scrollOwnCrossing by remember { mutableStateOf(false) }
+    // 正文跨章时先发布“加载中”占位页，后台分页完成后再用真实页替换它。这一步不是
+    // 用户主动跳页，不能像目录/进度跳转那样把滚动偏移归零；记录上一次当前页是否为
+    // 占位页及其章节，供 current 效应识别这次占位页→真实页交接。
+    var previousScrollPageWasPlaceholder by remember { mutableStateOf(false) }
+    var previousScrollPageChapter by remember { mutableStateOf<Int?>(null) }
     var autoRevealPx by remember { mutableFloatStateOf(0f) }
     var autoPageRemainingMillis by remember(current.id, autoReadSpeedSeconds) {
         mutableLongStateOf(ReaderAutoPagePolicy.pageDurationMillis(autoReadSpeedSeconds))
@@ -931,10 +936,31 @@ fun ReaderCanvasSurface(
             committedTurnPageId = null
             committedTurnOriginId = null
         }
+        val wasPlaceholder = previousScrollPageWasPlaceholder
+        val previousChapter = previousScrollPageChapter
+        previousScrollPageWasPlaceholder = current.isPlaceholder
+        previousScrollPageChapter = current.id.chapterIndex
         val ownCrossing = scrollOwnCrossing
         scrollOwnCrossing = false
-        if (transitionMode != ReaderTransitionMode.SCROLL || !ownCrossing) {
+        // A real page replacing the loading placeholder after a chapter-boundary scroll is
+        // the same reading position, not an external jump. Keep its scroll offset (clamped
+        // to the new page's valid range); resetting it made the chapter jump and flash.
+        val placeholderHandoff = !ownCrossing &&
+            wasPlaceholder &&
+            !current.isPlaceholder &&
+            previousChapter == current.id.chapterIndex
+        if (transitionMode != ReaderTransitionMode.SCROLL ||
+            (!ownCrossing && !placeholderHandoff)
+        ) {
             scrollOffset = 0f
+        } else if (placeholderHandoff) {
+            val window = currentPageWindow()
+            val minOffset = if (window.next != null) {
+                -current.scrollExtentPx
+            } else {
+                minOf(0f, current.scrollViewportExtentPx() - current.scrollExtentPx)
+            }
+            scrollOffset = scrollOffset.coerceIn(minOffset, 0f)
         }
         if (pendingTurnOrigin != null && pendingTurnOrigin != current.id) {
             pageMotionJob?.cancel()
