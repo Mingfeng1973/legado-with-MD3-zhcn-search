@@ -44,6 +44,7 @@ data class ReadConfigUiState(
     val noAnimScrollPage: Boolean = false,
     val clickImgWay: String = "2",
     val optimizeRender: Boolean = false,
+    val showFlingTuningPanel: Boolean = false,
     val disableReturnKey: Boolean = false,
     val expandTextMenu: Boolean = false,
     val showSelectMenuIcon: Boolean = true,
@@ -106,6 +107,7 @@ sealed interface ReadConfigIntent {
     data class NoAnimScrollPageChanged(val value: Boolean) : ReadConfigIntent
     data class ClickImgWayChanged(val value: String) : ReadConfigIntent
     data class OptimizeRenderChanged(val value: Boolean) : ReadConfigIntent
+    data class ShowFlingTuningPanelChanged(val value: Boolean) : ReadConfigIntent
     data class DisableReturnKeyChanged(val value: Boolean) : ReadConfigIntent
     data class ShowReadTitleAdditionChanged(val value: Boolean) : ReadConfigIntent
     data class ShowMenuIconChanged(val value: Boolean) : ReadConfigIntent
