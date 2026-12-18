@@ -83,9 +83,13 @@ private const val DETAIL_RENDER_SCALE = 1.25f
 // cache so a page whose full bitmap was evicted still has something to draw when the
 // reader scrolls back up. Without this, normal downward reading pre-renders full pages
 // without thumbnails and reverse scrolling hits a blank placeholder.
-private const val MAX_PREVIEW_CACHED_PAGES = 32
+private const val MAX_PREVIEW_CACHED_PAGES = 48
 private const val CACHE_KEEP_RADIUS = 2
 private const val PREFETCH_IDLE_DELAY_MS = 48L
+// A host pageIndex change that is not user navigation (menu/TOC/progress) can be a
+// transient window while the host re-paginates an adjacent PDF chapter. Require the
+// requested page to stay stable before treating it as a jump target.
+private const val HOST_ANCHOR_SETTLE_MS = 800L
 private const val INITIAL_MEASURE_RADIUS = 2
 private const val PAGE_ASPECT_BATCH_SIZE = 16
 private const val MIN_BASE_CACHE_BUDGET_BYTES = 32L * 1024 * 1024
@@ -186,6 +190,13 @@ fun PdfContinuousReaderSurface(
         )
     }
     var detailTile by remember(book.bookUrl) { mutableStateOf<ContinuousPdfTile?>(null) }
+    // Declared before the measurement/rendering workers and the host-anchor effect so
+    // they can consult whether the reader is currently moving.
+    val animationScope = rememberCoroutineScope()
+    val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // Page sizes measured while the user is moving are applied to the column layout only
+    // after motion stops, together with a scroll compensation (see applyPending... below).
+    val pendingMeasuredSizes = remember(book.bookUrl) { mutableMapOf<Int, PdfPageRenderer.SizeF>() }
 
     LaunchedEffect(book.bookUrl) {
         val created = withContext(Dispatchers.IO) {
@@ -274,36 +285,31 @@ fun PdfContinuousReaderSurface(
         if (pendingIndexes.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 for (batch in pendingIndexes.chunked(PAGE_ASPECT_BATCH_SIZE)) {
-                    // Let worker renders and input handling interleave with bulk measuring.
+                    // Bulk measurement shares the renderer lock with page rendering and its
+                    // results reshape the page column. Do not run it while the reader is
+                    // dragging or coasting: that both delayed renders and (v55) moved the
+                    // visible page several pages because layout changes during motion were
+                    // not compensated. Let worker renders and input handling interleave
+                    // with bulk measuring while idle.
+                    while (userInteracting || motionJob.value?.isActive == true) {
+                        delay(48)
+                    }
                     delay(16)
                     val batchResults = arrayOfNulls<PdfPageRenderer.SizeF>(count)
                     batch.forEach { index ->
                         batchResults[index] = runCatching { current.pageSize(index) }.getOrNull()
                     }
                     withContext(Dispatchers.Main) {
-                        // Merge into the CURRENT arrays. Earlier batches and the render
-                        // worker may have added page sizes while this batch was measured
-                        // on IO; copying `pageSizes` captured at the start of the effect
-                        // would overwrite those discoveries with stale null/estimated
-                        // entries, causing repeated layout changes and lost renders.
-                        val nextSizes = pageSizes.copyOf()
-                        val nextAspects = aspects.copyOf()
-                        var changed = false
+                        // Store only. The idle watcher (applyPendingMeasuredSizes) merges
+                        // into the CURRENT arrays and compensates scroll in one snapshot,
+                        // so a batch can neither overwrite the render worker's discoveries
+                        // nor reshape the column under an active gesture.
                         batch.forEach { index ->
                             val size = batchResults[index]
-                            if (size != null && size.width > 0f) {
-                                val aspect = size.height / size.width
-                                if (kotlin.math.abs(nextAspects[index] - aspect) > 0.002f) {
-                                    nextAspects[index] = aspect
-                                    changed = true
-                                }
-                                if (nextSizes.getOrNull(index) == null) {
-                                    nextSizes[index] = size
-                                }
+                            if (size != null && size.width > 0f && size.height > 0f) {
+                                pendingMeasuredSizes[index] = size
                             }
                         }
-                        pageSizes = nextSizes
-                        if (changed) aspects = nextAspects
                     }
                 }
             }
@@ -337,6 +343,14 @@ fun PdfContinuousReaderSurface(
     var lastReportedCenter by remember(book.bookUrl) { mutableIntStateOf(-1) }
     var hasHostPage by remember(book.bookUrl) { mutableStateOf(pageIndex >= 0) }
     var anchorReady by remember(book.bookUrl) { mutableStateOf(false) }
+    var pendingHostAnchor by remember(book.bookUrl) { mutableStateOf<Int?>(null) }
+    // Pages this canvas reported recently (page -> uptime). The host echoes those pages
+    // back on `pageIndex` after a lag; if the user has already scrolled past them, that
+    // echo is not a navigation request. Cleared when the menu opens so an explicit
+    // jump to a just-visited page still works.
+    val recentlyReported = remember(book.bookUrl) { mutableMapOf<Int, Long>() }
+    // Aspects reference committed together with a compensated scroll position.
+    var precompensatedAspects by remember(book.bookUrl) { mutableStateOf<FloatArray?>(null) }
 
     // The host position is a one-shot target: center that page top after layout is ready.
     // Our own onPageChanged callbacks update lastReportedCenter first, so they do not re-anchor.
@@ -345,6 +359,7 @@ fun PdfContinuousReaderSurface(
         if (layout.pageCount <= 0) return@LaunchedEffect
         val safeTarget = target.coerceIn(0, layout.pageCount - 1)
         lastReportedCenter = safeTarget
+        recentlyReported.clear()
         // Put the middle of the target page on the reading line. Short pages then sit
         // around the line instead of being pushed off-screen; clamping covers first/last.
         val lineY = safeBounds.top + safeBounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
@@ -371,39 +386,153 @@ fun PdfContinuousReaderSurface(
     // Also restart when the page layout becomes available. A host may report a real
     // page while aspect measurement is still running; without layout.pageCount the
     // initial anchor effect would never mark the canvas ready and rendering would stall.
-    LaunchedEffect(pageIndex, layout.pageCount) {
+    //
+    // The host window echoes the canvas's own reported page back (pageIndex prop) and,
+    // while a PDF chapter is re-paginated after a boundary crossing, it also publishes
+    // transient pages that stream in from the start of the new chapter. Treating those
+    // as jump targets yanked the view several pages away (35 -> teens, 95 -> 89) and
+    // changed the page the canvas then reported, making the jump stick. Only honour an
+    // external target immediately while the reader menu is open (explicit navigation);
+    // otherwise require the requested page to be stable and the user to be idle.
+    LaunchedEffect(pageIndex, layout.pageCount, autoPagePaused) {
         if (pageIndex < 0) return@LaunchedEffect
         hasHostPage = true
         if (layout.pageCount <= 0) return@LaunchedEffect
         val target = pageIndex.coerceIn(0, layout.pageCount - 1)
-        if (target != lastReportedCenter) {
-            externalAnchor = target
-        } else if (externalAnchor == null) {
-            anchorReady = true
+        val current = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds)
+        val moving = userInteracting || motionJob.value?.isActive == true
+        if (target == lastReportedCenter || target == current) {
+            pendingHostAnchor = null
+            if (externalAnchor == null) anchorReady = true
+            return@LaunchedEffect
         }
+        if (autoPagePaused) {
+            pendingHostAnchor = null
+            recentlyReported.clear()
+            externalAnchor = target
+            return@LaunchedEffect
+        }
+        val reportedAt = recentlyReported[target]
+        val isEcho = reportedAt != null &&
+            android.os.SystemClock.uptimeMillis() - reportedAt <= HOST_ANCHOR_SETTLE_MS * 4
+        if (isEcho) {
+            // A stale window echoing a page we already showed. Our own current position
+            // is newer; do not yank the canvas back to it.
+            pendingHostAnchor = null
+            return@LaunchedEffect
+        }
+        if (moving) {
+            // The host window lags behind fast scrolling. The user's own scroll position
+            // wins while the finger or fling is active; once it settles the canvas
+            // reports its own page again.
+            pendingHostAnchor = null
+            return@LaunchedEffect
+        }
+        pendingHostAnchor = target
+        // Let the host window settle before treating its page as a jump. A gesture
+        // cancels pendingHostAnchor (pointer down); pageIndex changes restart the effect.
+        while (currentCoroutineContext().isActive && pendingHostAnchor == target) {
+            delay(HOST_ANCHOR_SETTLE_MS)
+            if (pendingHostAnchor != target) break
+            val stillIdle = !userInteracting && motionJob.value?.isActive != true
+            if (!stillIdle) continue
+            val currentNow = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds)
+            if (target != currentNow && target != lastReportedCenter) {
+                externalAnchor = target
+            }
+            pendingHostAnchor = null
+        }
+        if (pendingHostAnchor == target) pendingHostAnchor = null
     }
 
     // Rotation / inset changes alter page widths and heights. Preserve the page point at
     // the reading line instead of keeping raw scroll pixels from the old layout.
     var drawnLayout by remember(book.bookUrl) { mutableStateOf<PdfContinuousGeometry.Layout?>(null) }
     var drawnBounds by remember(book.bookUrl) { mutableStateOf<Rect?>(null) }
-    val animationScope = rememberCoroutineScope()
-    val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // Merge pending page-size measurements into the layout while NOT moving, and move
+    // the scroll position in the same snapshot so the page under the reading line does
+    // not shift. Applying sizes during a gesture is what made the screen jump several
+    // pages (and blank out) when a background measurement batch landed mid-drag.
+    fun applyPendingMeasuredSizes() {
+        if (pendingMeasuredSizes.isEmpty()) return
+        val bounds = latestGestureBounds.value
+        val currentLayout = latestGestureLayout.value
+        // Rotation / inset changes are handled by the layout/bounds anchor effect.
+        if (drawnBounds == null || drawnBounds != bounds) return
+        if (externalAnchor != null || currentLayout.pageCount == 0) return
+        if (userInteracting || motionJob.value?.isActive == true) return
+        val nextSizes = pageSizes.copyOf()
+        val nextAspects = aspects.copyOf()
+        var changed = false
+        pendingMeasuredSizes.forEach { (index, size) ->
+            if (index in nextSizes.indices && index in nextAspects.indices &&
+                size.width > 0f && size.height > 0f
+            ) {
+                if (nextSizes[index] == null) nextSizes[index] = size
+                val aspect = size.height / size.width
+                if (kotlin.math.abs(nextAspects[index] - aspect) > 0.002f) {
+                    nextAspects[index] = aspect
+                    changed = true
+                }
+            }
+        }
+        pendingMeasuredSizes.clear()
+        pageSizes = nextSizes
+        if (!changed) return
+        val newLayout = PdfContinuousGeometry.layout(nextAspects, bounds.width)
+        if (newLayout.pageCount != currentLayout.pageCount) return
+        val lineY = bounds.top + bounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
+        val anchor = PdfContinuousGeometry.verticalAnchorAt(
+            lineY, currentLayout, zoom, scroll, bounds,
+        ) ?: PdfContinuousGeometry.currentPage(currentLayout, zoom, scroll, bounds)
+            ?.let { PdfContinuousGeometry.VerticalAnchor(it, 0.5f) }
+        if (anchor != null) {
+            scroll = PdfContinuousGeometry.scrollForVerticalAnchor(
+                anchor = anchor,
+                screenY = lineY,
+                layout = newLayout,
+                zoom = zoom,
+                bounds = bounds,
+                preservedScrollX = scroll.x,
+            )
+        }
+        // Mark this aspects array as already compensated so the layout effect below does
+        // not anchor a second time using the updated scroll.
+        precompensatedAspects = nextAspects
+        aspects = nextAspects
+    }
+    LaunchedEffect(book.bookUrl) {
+        while (currentCoroutineContext().isActive) {
+            delay(64)
+            applyPendingMeasuredSizes()
+        }
+    }
+
     LaunchedEffect(layout, safeBounds) {
         val oldLayout = drawnLayout
         val oldBounds = drawnBounds
         drawnLayout = layout
         drawnBounds = safeBounds
+        if (precompensatedAspects === aspects) {
+            // Scroll was already compensated in the same snapshot as this aspects array.
+            // Still record the drawn layout/bounds so a later change anchors from it.
+            precompensatedAspects = null
+            renderTick++
+            return@LaunchedEffect
+        }
         if (oldLayout == null || oldLayout.pageCount == 0 || layout.pageCount == 0) {
             return@LaunchedEffect
         }
         if (oldLayout === layout && oldBounds == safeBounds) return@LaunchedEffect
         if (externalAnchor != null) return@LaunchedEffect
-        // While the finger/fling is active, the user's own scroll position must win.
-        // Re-anchoring on a background measurement batch would visibly jump the screen
-        // and cancel the sense of motion. Leave scroll untouched during the gesture;
-        // the next stable layout change will anchor correctly.
-        if (userInteracting || motionJob.value?.isActive == true) return@LaunchedEffect
+        // A background page-size measurement batch can land while the reader is already
+        // dragging or coasting. Every changed height above the viewport shifts the
+        // content under the same scroll offset; skipping the compensation while moving
+        // (v55) made the canvas jump several pages and flash uncached placeholders in
+        // the middle of a fling. Always convert the reading line to the new layout so
+        // the visible page point stays put; this only compensates coordinates and
+        // neither cancels the gesture nor the fling (motion is cancelled on bounds
+        // change above).
         val lineY = safeBounds.top + safeBounds.height * PdfContinuousGeometry.READING_LINE_FRACTION
         val oldLineY = oldBounds?.let { old ->
             old.top + old.height * PdfContinuousGeometry.READING_LINE_FRACTION
@@ -554,11 +683,11 @@ fun PdfContinuousReaderSurface(
             // iteration cannot choose it for the same stage again. This is the progress
             // guarantee that the v51 loop violated (it re-selected visible pages whose
             // quick preview already existed while still marking them "unrendered").
-            val visibleNeedsThumb = visibleNow.firstOrNull {
-                it !in baseCache && it !in previewCache
-            }
-            val visibleNeedsFull = visibleNow.firstOrNull { it !in baseCache }
-            val prefetchNeedsThumb = PdfContinuousGeometry.prefetchCandidates(
+            // Candidate order is visible-first and, inside the visible range, prefers the
+            // edge the content is entering from. The previous unordered "first visible"
+            // scan rendered the leaving edge first while scrolling forward, so pages still
+            // entering the viewport waited behind ones already scrolled past.
+            val thumbnailCandidate = PdfContinuousGeometry.prefetchCandidates(
                 layout = layoutNow,
                 zoom = zoomNow,
                 scroll = scrollNow,
@@ -567,7 +696,7 @@ fun PdfContinuousReaderSurface(
                 extraPages = prefetchExtra,
                 direction = scrollingDirection,
             ).firstOrNull()
-            val prefetchNeedsFull = PdfContinuousGeometry.prefetchCandidates(
+            val fullCandidate = PdfContinuousGeometry.prefetchCandidates(
                 layout = layoutNow,
                 zoom = zoomNow,
                 scroll = scrollNow,
@@ -576,15 +705,17 @@ fun PdfContinuousReaderSurface(
                 extraPages = prefetchExtra,
                 direction = scrollingDirection,
             ).firstOrNull()
+            val visibleNeedsThumb = thumbnailCandidate?.takeIf { it in visibleNow }
+            val visibleNeedsFull = fullCandidate?.takeIf { it in visibleNow }
             val choice: Pair<Int, Boolean>? = when {
                 visibleNeedsThumb != null -> visibleNeedsThumb to false
-                movingNow -> when {
-                    prefetchNeedsThumb != null -> prefetchNeedsThumb to false
-                    visibleNeedsFull != null -> visibleNeedsFull to true
-                    else -> null
-                }
+                // While the finger or fling is moving, keep the single worker on cheap
+                // thumbnails. A long full-page render at that moment left every page
+                // entering the viewport blank until it finished. Full pages are filled
+                // right after the motion settles.
+                movingNow -> thumbnailCandidate?.let { it to false }
                 visibleNeedsFull != null -> visibleNeedsFull to true
-                prefetchNeedsFull != null -> prefetchNeedsFull to true
+                fullCandidate != null -> fullCandidate to true
                 else -> null
             }
             if (choice == null) {
@@ -616,12 +747,12 @@ fun PdfContinuousReaderSurface(
             }
             if (storedSize == null) {
                 val updatedSizes = pageSizes.copyOf()
-                updatedSizes[index] = size
-                pageSizes = updatedSizes
-                val updatedAspects = aspects.copyOf()
-                if (index in updatedAspects.indices) {
-                    updatedAspects[index] = size.height / size.width
-                    aspects = updatedAspects
+                if (index in updatedSizes.indices) {
+                    updatedSizes[index] = size
+                    pageSizes = updatedSizes
+                    // Defer the aspect/layout update to the idle watcher; changing page
+                    // heights in the middle of a gesture shifted the visible pages.
+                    pendingMeasuredSizes[index] = size
                 }
                 continue
             }
@@ -683,15 +814,24 @@ fun PdfContinuousReaderSurface(
                 previewCache[index] = bitmap
             }
             if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
-                val visible = PdfContinuousGeometry.visiblePages(
-                    layoutNow, zoom, scroll, safeBounds,
+                // Read the CURRENT layout/scroll after the render. The earlier snapshot
+                // was taken before a possibly slow render; if the user had scrolled in
+                // the meantime it protected pages that were already gone and recycled a
+                // thumbnail that had just entered the viewport, causing a blank flash.
+                val evictLayout = latestLayout.value
+                val evictVisible = PdfContinuousGeometry.visiblePages(
+                    evictLayout, zoom, scroll, safeBounds,
                 )
-                val focus = PdfContinuousGeometry.currentPage(
-                    layoutNow, zoom, scroll, safeBounds,
-                ) ?: 0
+                val evictFocus = PdfContinuousGeometry.currentPage(
+                    evictLayout, zoom, scroll, safeBounds,
+                ) ?: index
+                val protectedRange = evictVisible.takeIf { !it.isEmpty() }?.let {
+                    (it.first - CACHE_KEEP_RADIUS).coerceAtLeast(0)..
+                        (it.last + CACHE_KEEP_RADIUS).coerceAtMost(evictLayout.pageCount - 1)
+                } ?: IntRange.EMPTY
                 val victim = previewCache.keys
-                    .filter { it !in visible && it != index }
-                    .sortedByDescending { kotlin.math.abs(it - focus) }
+                    .filter { it !in protectedRange && it != index }
+                    .sortedByDescending { kotlin.math.abs(it - evictFocus) }
                     .firstOrNull()
                 if (victim != null) {
                     previewCache.remove(victim)?.let { runCatching { it.recycle() } }
@@ -760,6 +900,19 @@ fun PdfContinuousReaderSurface(
         // a changed center cancels this effect and starts the poll for the new page.
         delay(120)
         lastReportedCenter = page
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        recentlyReported[page] = nowMs
+        if (recentlyReported.size > 64) {
+            val cutoff = nowMs - HOST_ANCHOR_SETTLE_MS * 4
+            val iterator = recentlyReported.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().value < cutoff) iterator.remove()
+            }
+            while (recentlyReported.size > 64) {
+                val oldest = recentlyReported.minByOrNull { it.value }?.key ?: break
+                recentlyReported.remove(oldest)
+            }
+        }
         latestOnPageChanged(page)
     }
 
@@ -810,6 +963,8 @@ fun PdfContinuousReaderSurface(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     motionJob.value?.cancel()
                     userInteracting = true
+                    // A finger down overrides any host page waiting to be applied.
+                    pendingHostAnchor = null
                     latestOnInteraction()
                     pendingTap = null
                     val nowAtDown = System.currentTimeMillis()
