@@ -66,7 +66,7 @@ class PdfContinuousGeometryTest {
         val lowZoom = PdfContinuousGeometry.clampScroll(Offset(5f, 5f), layout, 0.5f, bounds)
         assertEquals(0f, lowZoom.x, 1e-3f)
         assertEquals(5f, lowZoom.y, 1e-3f)
-        assertEquals(PdfContinuousGeometry.MAX_ZOOM, 6f, 1e-3f)
+        assertEquals(PdfContinuousGeometry.MAX_ZOOM, 8f, 1e-3f)
     }
 
     @Test
@@ -298,12 +298,17 @@ class PdfContinuousGeometryTest {
     }
 
     @Test
+    fun doubleTapZoomIsThreeTimesForReadableDetail() {
+        assertEquals(3f, PdfContinuousGeometry.DOUBLE_TAP_ZOOM, 1e-3f)
+    }
+
+    @Test
     fun minimumZoomNeverMakesPageNarrowerThanViewport() {
         val rect = PdfContinuousGeometry.pageScreenRect(
             0, layout, PdfContinuousGeometry.MIN_ZOOM, Offset.Zero, bounds,
         )
         assertEquals(bounds.width, rect.width, 1e-3f)
-        assertEquals(PdfContinuousGeometry.MAX_ZOOM, 6f, 1e-3f)
+        assertEquals(PdfContinuousGeometry.MAX_ZOOM, 8f, 1e-3f)
         assertTrue(PdfContinuousGeometry.MAX_ZOOM > PdfContinuousGeometry.DOUBLE_TAP_ZOOM)
     }
 
