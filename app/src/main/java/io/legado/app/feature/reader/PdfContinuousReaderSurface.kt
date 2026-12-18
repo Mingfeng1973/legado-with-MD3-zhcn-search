@@ -79,7 +79,11 @@ private const val PREVIEW_RENDER_SCALE = 0.5f
 private const val QUICK_RENDER_SCALE = 0.25f
 private const val QUICK_PREFETCH_EXTRA_PAGES = 2
 private const val DETAIL_RENDER_SCALE = 1.25f
-private const val MAX_PREVIEW_CACHED_PAGES = 12
+// Thumbnails are 1/16 of a full page's pixels. Keep a wider ring than the full-page
+// cache so a page whose full bitmap was evicted still has something to draw when the
+// reader scrolls back up. Without this, normal downward reading pre-renders full pages
+// without thumbnails and reverse scrolling hits a blank placeholder.
+private const val MAX_PREVIEW_CACHED_PAGES = 32
 private const val CACHE_KEEP_RADIUS = 2
 private const val PREFETCH_IDLE_DELAY_MS = 48L
 private const val INITIAL_MEASURE_RADIUS = 2
@@ -627,7 +631,22 @@ fun PdfContinuousReaderSurface(
             if (targetFull) {
                 baseCache.remove(index)?.let { runCatching { it.recycle() } }
                 baseCache[index] = bitmap
-                previewCache.remove(index)?.let { runCatching { it.recycle() } }
+                // Keep the low-resolution copy of this page. Full-page bitmaps are
+                // evicted as the reader moves on; the thumbnail is the replay buffer
+                // for scrolling back. Pages that were full-prefetched before ever
+                // being visible have no thumbnail yet, so make one from the full
+                // bitmap (1/4 width, cheap) before the full page can be evicted.
+                if (index !in previewCache) {
+                    val thumbWidth = (safeBounds.width * QUICK_RENDER_SCALE)
+                        .roundToInt().coerceAtLeast(1)
+                    val thumbHeight = (size.height / size.width * thumbWidth)
+                        .roundToInt().coerceAtLeast(1)
+                    runCatching {
+                        Bitmap.createScaledBitmap(bitmap, thumbWidth, thumbHeight, true)
+                    }.getOrNull()
+                        ?.takeIf { it !== bitmap && !it.isRecycled }
+                        ?.let { previewCache[index] = it }
+                }
                 val visibleAfter = PdfContinuousGeometry.visiblePages(
                     layoutNow, zoom, scroll, safeBounds,
                 )
@@ -648,20 +667,20 @@ fun PdfContinuousReaderSurface(
             } else {
                 previewCache.remove(index)?.let { runCatching { it.recycle() } }
                 previewCache[index] = bitmap
-                if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
-                    val visible = PdfContinuousGeometry.visiblePages(
-                        layoutNow, zoom, scroll, safeBounds,
-                    )
-                    val focus = PdfContinuousGeometry.currentPage(
-                        layoutNow, zoom, scroll, safeBounds,
-                    ) ?: 0
-                    val victim = previewCache.keys
-                        .filter { it !in visible && it != index }
-                        .sortedByDescending { kotlin.math.abs(it - focus) }
-                        .firstOrNull()
-                    if (victim != null) {
-                        previewCache.remove(victim)?.let { runCatching { it.recycle() } }
-                    }
+            }
+            if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
+                val visible = PdfContinuousGeometry.visiblePages(
+                    layoutNow, zoom, scroll, safeBounds,
+                )
+                val focus = PdfContinuousGeometry.currentPage(
+                    layoutNow, zoom, scroll, safeBounds,
+                ) ?: 0
+                val victim = previewCache.keys
+                    .filter { it !in visible && it != index }
+                    .sortedByDescending { kotlin.math.abs(it - focus) }
+                    .firstOrNull()
+                if (victim != null) {
+                    previewCache.remove(victim)?.let { runCatching { it.recycle() } }
                 }
             }
             baseTick++
