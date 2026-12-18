@@ -251,17 +251,27 @@ object PdfContinuousGeometry {
         val window = visiblePages(layout, zoom, scroll, bounds, extraPages = extraPages)
         if (window.isEmpty()) return emptyList()
         val focus = currentPage(layout, zoom, scroll, bounds) ?: visible.firstOrNull() ?: 0
-        // While moving, render pages just ahead in the gesture direction first (they
-        // become visible next); otherwise fill the visible pages and closest neighbors.
+        // Pages already in the viewport must finish before any off-screen prefetch. Put
+        // the page entering from the movement edge first inside that visible set (top
+        // edge while the content moves down, bottom edge while it moves up). Only then
+        // schedule pages just beyond the viewport, direction of travel first.
         return window.filter { it !in cached }.sortedWith(
             compareBy<Int>(
+                { if (it in visible) 0 else 1 },
                 {
                     when {
-                        visible.isEmpty() -> 0
+                        it !in visible -> 0
+                        direction > 0 -> -it
+                        direction < 0 -> it
+                        else -> kotlin.math.abs(it - focus)
+                    }
+                },
+                {
+                    when {
+                        it in visible -> 0
                         direction > 0 && it > visible.last -> 0
                         direction < 0 && it < visible.first -> 0
-                        it in visible -> 1
-                        else -> 2
+                        else -> 1
                     }
                 },
                 { kotlin.math.abs(it - focus) },
