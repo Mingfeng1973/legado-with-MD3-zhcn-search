@@ -6,8 +6,10 @@ import io.legado.app.feature.reader.core.model.ReaderPage
 import io.legado.app.feature.reader.core.model.ReaderPageId
 import io.legado.app.feature.reader.core.model.ReaderRect
 import io.legado.app.feature.reader.core.model.ReaderTextStyle
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -44,6 +46,33 @@ class ScrollPageDrawCacheTest {
         val originalData = cache.ensure(original)
 
         assertSame(originalData, cache.ensure(highlighted))
+    }
+
+    @Test
+    fun `draw-time shell defers merged run measurement and full ensure upgrades it`() {
+        val original = page(listOf(text()))
+        val cache = ScrollPageDrawCache()
+
+        val shell = cache.ensureForDraw(original)
+        val afterDraw = cache.peek(original)
+        assertSame(shell, afterDraw)
+        assertFalse(shell.textDrawRunsReady)
+
+        val full = cache.ensure(original)
+        assertNotSame(shell, full)
+        assertTrue(full.textDrawRunsReady)
+        assertSame(full, cache.ensureForDraw(original))
+    }
+
+    @Test
+    fun `put bumps the cache revision so the scroll canvas can repaint`() {
+        val original = page(listOf(text()))
+        val cache = ScrollPageDrawCache()
+        val before = cache.revision.intValue
+
+        cache.put(original, ScrollPageDrawData(original))
+
+        assertTrue(cache.revision.intValue > before)
     }
 
     @Test
