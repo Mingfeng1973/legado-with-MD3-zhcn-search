@@ -243,6 +243,9 @@ fun ReadBookRouteScreen(
     val canHandleBack = isTopRoute
 
     var isDismissed by remember { mutableStateOf(false) }
+    // Hoisted so the PDF-only horizontal lock button can follow the annotation FAB
+    // when the annotation panel opens (and cannot be covered by the panel).
+    var annotationPanelExpanded by remember { mutableStateOf(false) }
 
     val performExit: () -> Boolean = {
         if (isDismissed) {
@@ -753,6 +756,7 @@ fun ReadBookRouteScreen(
                         contentPaddingBottom = readerContentPadding.bottom,
                         autoPageActive = state.isAutoPage,
                         autoPagePaused = state.menuVisible,
+                        annotationPanelExpanded = annotationPanelExpanded,
                         autoReadSpeedSeconds = readPreferences.autoReadSpeed,
                         onAutoPageStop = controller::stopAutoPage,
                         canAutoPageTurn = {
@@ -909,7 +913,8 @@ fun ReadBookRouteScreen(
             preferences = readPreferences,
             isDarkTheme = isDarkTheme,
         ) {
-            // 注释面板绘制在菜单之前：层级低于阅读菜单，菜单唤出时盖在面板之上
+            // 注释面板绘制在菜单之前：层级低于阅读菜单，菜单唤出时盖在面板之上。
+            // 面板开关状态提升到这里，PDF 画布据此把横向锁定按钮同步上移。
             AnnotationDrawer(
                 onLoadChapter = { index -> viewModel.loadAnnotationChapter(index) },
                 readFabColor = { viewModel.annotationColor(fab = true) },
@@ -920,6 +925,8 @@ fun ReadBookRouteScreen(
                 onSaveFontSize = { viewModel.saveAnnotationFontSize(it) },
                 onSaveFontWeight = { viewModel.saveAnnotationFontWeight(it) },
                 mainChapterIndex = state.durChapterIndex,
+                showPanel = annotationPanelExpanded,
+                onShowPanelChange = { annotationPanelExpanded = it },
             )
             ReadBookMenuBar(
                 state = state,
