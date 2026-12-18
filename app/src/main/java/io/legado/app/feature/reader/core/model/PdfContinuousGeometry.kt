@@ -11,8 +11,8 @@ import androidx.compose.ui.geometry.Size
 object PdfContinuousGeometry {
 
     const val MIN_ZOOM = 1f
-    const val MAX_ZOOM = 6f
-    const val DOUBLE_TAP_ZOOM = 2.5f
+    const val MAX_ZOOM = 8f
+    const val DOUBLE_TAP_ZOOM = 3f
     const val DEFAULT_PAGE_ASPECT = 1.4142135f
     const val PAGE_GAP_PX = 2f
     const val DETAIL_OVERSCAN = 0.15f
