@@ -435,6 +435,7 @@ class ReadSettingsRepository(
             noAnimScrollPage = compatDsValue(Keys.NoAnimScrollPage, false),
             clickImgWay = compatDsValue(Keys.ClickImgWay, "2"),
             optimizeRender = compatDsValue(Keys.OptimizeRender, false),
+            showFlingTuningPanel = compatDsValue(Keys.ShowFlingTuningPanel, false),
             disableReturnKey = compatDsValue(Keys.DisableReturnKey, false),
             expandTextMenu = compatDsValue(Keys.ExpandTextMenu, false),
             showSelectMenuIcon = compatDsValue(Keys.ShowSelectMenuIcon, true),
@@ -573,6 +574,7 @@ class ReadSettingsRepository(
         val NoAnimScrollPage = booleanPreferencesKey(PreferKey.noAnimScrollPage)
         val ClickImgWay = stringPreferencesKey(PreferKey.clickImgWay)
         val OptimizeRender = booleanPreferencesKey(PreferKey.optimizeRender)
+        val ShowFlingTuningPanel = booleanPreferencesKey(PreferKey.showFlingTuningPanel)
         val DisableReturnKey = booleanPreferencesKey(PreferKey.disableReturnKey)
         val ExpandTextMenu = booleanPreferencesKey(PreferKey.expandTextMenu)
         val ShowSelectMenuIcon = booleanPreferencesKey(PreferKey.showSelectMenuIcon)
@@ -722,6 +724,7 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.noAnimScrollPage to noAnimScrollPage,
     PreferKey.clickImgWay to clickImgWay,
     PreferKey.optimizeRender to optimizeRender,
+    PreferKey.showFlingTuningPanel to showFlingTuningPanel,
     PreferKey.disableReturnKey to disableReturnKey,
     PreferKey.expandTextMenu to expandTextMenu,
     PreferKey.showSelectMenuIcon to showSelectMenuIcon,
