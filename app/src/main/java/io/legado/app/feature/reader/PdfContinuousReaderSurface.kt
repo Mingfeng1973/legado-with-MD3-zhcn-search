@@ -76,6 +76,8 @@ private const val TAP_SLOP_PX = 12f
 private const val DOUBLE_TAP_INTERVAL_MS = 320L
 private const val BASE_RENDER_SCALE = 1f
 private const val PREVIEW_RENDER_SCALE = 0.5f
+private const val QUICK_RENDER_SCALE = 0.25f
+private const val QUICK_PREFETCH_EXTRA_PAGES = 2
 private const val DETAIL_RENDER_SCALE = 1.25f
 private const val MAX_PREVIEW_CACHED_PAGES = 12
 private const val CACHE_KEEP_RADIUS = 2
@@ -527,6 +529,77 @@ fun PdfContinuousReaderSurface(
                 }.filterNotNull().first()
                 continue
             }
+            // Tier-1: only after every currently visible page has SOMETHING on screen,
+            // fill the bidirectional window with cheap thumbnails. A visible blank page
+            // must never wait behind an off-screen page's thumbnail, regardless of the
+            // direction the user is moving.
+            val quickWindow = PdfContinuousGeometry.visiblePages(
+                layout, zoomNow, scrollNow, safeBounds, extraPages = QUICK_PREFETCH_EXTRA_PAGES,
+            )
+            val visibleMissing = visibleNow.any { it !in baseCache && it !in previewCache }
+            val quickIndex = if (visibleMissing) {
+                null
+            } else {
+                quickWindow.firstOrNull { index ->
+                    index !in baseCache && index !in previewCache
+                }
+            }
+            if (quickIndex != null) {
+                val quickSize = pageSizes.getOrNull(quickIndex)?.takeIf {
+                    it.width > 0f && it.height > 0f
+                }
+                val quickSizeValue = quickSize ?: withContext(Dispatchers.IO) {
+                    runCatching { current.pageSize(quickIndex) }.getOrNull()
+                }
+                if (quickSize == null && quickSizeValue != null &&
+                    quickSizeValue.width > 0f && quickSizeValue.height > 0f
+                ) {
+                    val updatedSizes = pageSizes.copyOf()
+                    updatedSizes[quickIndex] = quickSizeValue
+                    pageSizes = updatedSizes
+                    val updatedAspects = aspects.copyOf()
+                    if (quickIndex in updatedAspects.indices) {
+                        updatedAspects[quickIndex] = quickSizeValue.height / quickSizeValue.width
+                        aspects = updatedAspects
+                    }
+                    continue
+                }
+                if (quickSize != null && quickSizeValue != null &&
+                    quickSizeValue.width > 0f && quickSizeValue.height > 0f
+                ) {
+                    val qw = (safeBounds.width * QUICK_RENDER_SCALE).roundToInt().coerceAtLeast(1)
+                    val qh = (quickSizeValue.height / quickSizeValue.width * qw)
+                        .roundToInt().coerceAtLeast(1)
+                    val quickBitmap = renderRegionSafely(
+                        renderer = current,
+                        pageIndex = quickIndex,
+                        region = RectF(0f, 0f, quickSizeValue.width, quickSizeValue.height),
+                        outWidth = qw,
+                        outHeight = qh,
+                    )
+                    if (quickBitmap != null) {
+                        previewCache.remove(quickIndex)?.let { runCatching { it.recycle() } }
+                        previewCache[quickIndex] = quickBitmap
+                        if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
+                            val qVisible = PdfContinuousGeometry.visiblePages(
+                                layout, zoomNow, scrollNow, safeBounds,
+                            )
+                            // Keep the visible range and both adjacent prefetch bands;
+                            // evict farthest thumbnail only when truly over budget.
+                            val victims = previewCache.keys
+                                .filter { it !in qVisible && it !in quickWindow }
+                                .sortedByDescending { kotlin.math.abs(it - quickIndex) }
+                            victims.forEach { key ->
+                                if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
+                                    previewCache.remove(key)?.let { runCatching { it.recycle() } }
+                                }
+                            }
+                        }
+                        baseTick++
+                        continue
+                    }
+                }
+            }
             val index = candidates.first()
             val storedSize = pageSizes.getOrNull(index)?.takeIf {
                 it.width > 0f && it.height > 0f
@@ -557,12 +630,16 @@ fun PdfContinuousReaderSurface(
             val visibleDuringMove = PdfContinuousGeometry.visiblePages(
                 layout, zoom, scroll, safeBounds,
             )
-            // Pages actually on screen get full resolution immediately even during a
-            // drag; only directional prefetch pages use a half-resolution preview.
-            val renderScale = if (moving && index !in visibleDuringMove) {
-                PREVIEW_RENDER_SCALE
-            } else {
-                BASE_RENDER_SCALE
+            // While a finger or fling is active, get an image on screen as fast as
+            // possible: use a thumbnail for every not-yet-cached page, including one
+            // that just entered the viewport. The persistent worker upgrades visible
+            // pages to full resolution as soon as motion stops. If we jump straight
+            // to a full-page render here, a downward-content/upward-looking drag waits
+            // hundreds of ms and the top of the screen stays blank.
+            val renderScale = when {
+                moving && index in visibleDuringMove -> QUICK_RENDER_SCALE
+                moving -> PREVIEW_RENDER_SCALE
+                else -> BASE_RENDER_SCALE
             }
             val pageWidth = (safeBounds.width * renderScale).roundToInt().coerceAtLeast(1)
             val pageHeight = (size.height / size.width * pageWidth).roundToInt().coerceAtLeast(1)
