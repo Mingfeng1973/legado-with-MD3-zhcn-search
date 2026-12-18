@@ -45,7 +45,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun FlingTuningPanel() {
-    if (!FlingTuning.TEST_PANEL_ENABLED) return
+    if (!FlingTuning.TEST_PANEL_ENABLED || !FlingTuning.panelVisible) return
     var expanded by remember { mutableStateOf(false) }
     var gainDraft by remember { mutableFloatStateOf(FlingTuning.gain) }
     var minDraft by remember { mutableFloatStateOf(FlingTuning.minSpeed) }
