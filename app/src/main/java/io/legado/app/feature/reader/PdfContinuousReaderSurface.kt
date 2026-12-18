@@ -470,9 +470,11 @@ fun PdfContinuousReaderSurface(
         }
     }
 
-    // Persistent prefetch worker: stays alive while scrolling so crossing a page boundary
-    // does not cancel the in-flight native render. It renders one page at a time in
-    // visible-first / nearest-first order, keeping several pages ahead of the gesture.
+    // Persistent rendering worker. One PDF renderer is shared by every request; the
+    // worker must promise forward progress for each selected page. Pages go through
+    // two reusable stages: a cheap thumbnail (quickPreviewCache) and a full-resolution
+    // base bitmap (baseCache). A page is selected for a stage only if that stage does
+    // not already contain it and it is not currently being rendered at that stage.
     LaunchedEffect(renderer, layout, safeBounds, anchorReady) {
         val current = renderer ?: return@LaunchedEffect
         if (safeBounds.width <= 0f || safeBounds.height <= 0f) return@LaunchedEffect
@@ -488,39 +490,58 @@ fun PdfContinuousReaderSurface(
         }
         if (!anchorReady) return@LaunchedEffect
         val prefetchExtra = PdfContinuousGeometry.PREFETCH_EXTRA_PAGES
-        // Keep high-frequency scroll/zoom reads out of composition. The worker snapshots
-        // the current geometry when it is ready to schedule the next page.
         while (currentCoroutineContext().isActive) {
             val zoomNow = zoom
             val scrollNow = scroll
             val movingNow = userInteracting || motionJob.value?.isActive == true
-            // While moving, visible pages must still be upgraded from preview to full
-            // resolution; only pages outside the visible range can be satisfied by a
-            // preview. Excluding all previewCache entries left reversed scrolls blank.
             val visibleNow = PdfContinuousGeometry.visiblePages(
                 layout, zoomNow, scrollNow, safeBounds,
             )
-            val alreadyRendered = baseCache.keys + previewCache.keys.filter {
-                it !in visibleNow
+            // Each candidate is strictly in a state that has no bitmap for the target
+            // stage yet. After a render the page is added to that cache, so the next
+            // iteration cannot choose it for the same stage again. This is the progress
+            // guarantee that the v51 loop violated (it re-selected visible pages whose
+            // quick preview already existed while still marking them "unrendered").
+            val visibleNeedsThumb = visibleNow.firstOrNull {
+                it !in baseCache && it !in previewCache
             }
-            val candidates = PdfContinuousGeometry.prefetchCandidates(
+            val visibleNeedsFull = visibleNow.firstOrNull { it !in baseCache }
+            val prefetchNeedsThumb = PdfContinuousGeometry.prefetchCandidates(
                 layout = layout,
                 zoom = zoomNow,
                 scroll = scrollNow,
                 bounds = safeBounds,
-                cached = alreadyRendered,
+                cached = baseCache.keys + previewCache.keys,
                 extraPages = prefetchExtra,
                 direction = scrollingDirection,
-            )
-            if (candidates.isEmpty()) {
+            ).firstOrNull()
+            val prefetchNeedsFull = PdfContinuousGeometry.prefetchCandidates(
+                layout = layout,
+                zoom = zoomNow,
+                scroll = scrollNow,
+                bounds = safeBounds,
+                cached = baseCache.keys,
+                extraPages = prefetchExtra,
+                direction = scrollingDirection,
+            ).firstOrNull()
+            val choice: Pair<Int, Boolean>? = when {
+                visibleNeedsThumb != null -> visibleNeedsThumb to false
+                movingNow -> when {
+                    prefetchNeedsThumb != null -> prefetchNeedsThumb to false
+                    visibleNeedsFull != null -> visibleNeedsFull to true
+                    else -> null
+                }
+                visibleNeedsFull != null -> visibleNeedsFull to true
+                prefetchNeedsFull != null -> prefetchNeedsFull to true
+                else -> null
+            }
+            if (choice == null) {
                 if (movingNow) {
-                    // Nothing left to preview around the current position. Keep the worker
-                    // quiet; a page-boundary change or the end of the gesture wakes it.
                     delay(PREFETCH_IDLE_DELAY_MS)
                     continue
                 }
-                // Wait for a page boundary to enter the prefetch window instead of waking
-                // on every scroll pixel. A changed visible range releases this wait.
+                // Every page in the window has a full bitmap. Wait for the visible range
+                // (or a layout/zoom change) rather than spinning on the current state.
                 snapshotFlow {
                     val window = PdfContinuousGeometry.visiblePages(
                         layout, zoom, scroll, safeBounds, extraPages = prefetchExtra,
@@ -529,78 +550,7 @@ fun PdfContinuousReaderSurface(
                 }.filterNotNull().first()
                 continue
             }
-            // Tier-1: only after every currently visible page has SOMETHING on screen,
-            // fill the bidirectional window with cheap thumbnails. A visible blank page
-            // must never wait behind an off-screen page's thumbnail, regardless of the
-            // direction the user is moving.
-            val quickWindow = PdfContinuousGeometry.visiblePages(
-                layout, zoomNow, scrollNow, safeBounds, extraPages = QUICK_PREFETCH_EXTRA_PAGES,
-            )
-            val visibleMissing = visibleNow.any { it !in baseCache && it !in previewCache }
-            val quickIndex = if (visibleMissing) {
-                null
-            } else {
-                quickWindow.firstOrNull { index ->
-                    index !in baseCache && index !in previewCache
-                }
-            }
-            if (quickIndex != null) {
-                val quickSize = pageSizes.getOrNull(quickIndex)?.takeIf {
-                    it.width > 0f && it.height > 0f
-                }
-                val quickSizeValue = quickSize ?: withContext(Dispatchers.IO) {
-                    runCatching { current.pageSize(quickIndex) }.getOrNull()
-                }
-                if (quickSize == null && quickSizeValue != null &&
-                    quickSizeValue.width > 0f && quickSizeValue.height > 0f
-                ) {
-                    val updatedSizes = pageSizes.copyOf()
-                    updatedSizes[quickIndex] = quickSizeValue
-                    pageSizes = updatedSizes
-                    val updatedAspects = aspects.copyOf()
-                    if (quickIndex in updatedAspects.indices) {
-                        updatedAspects[quickIndex] = quickSizeValue.height / quickSizeValue.width
-                        aspects = updatedAspects
-                    }
-                    continue
-                }
-                if (quickSize != null && quickSizeValue != null &&
-                    quickSizeValue.width > 0f && quickSizeValue.height > 0f
-                ) {
-                    val qw = (safeBounds.width * QUICK_RENDER_SCALE).roundToInt().coerceAtLeast(1)
-                    val qh = (quickSizeValue.height / quickSizeValue.width * qw)
-                        .roundToInt().coerceAtLeast(1)
-                    val quickBitmap = renderRegionSafely(
-                        renderer = current,
-                        pageIndex = quickIndex,
-                        region = RectF(0f, 0f, quickSizeValue.width, quickSizeValue.height),
-                        outWidth = qw,
-                        outHeight = qh,
-                    )
-                    if (quickBitmap != null) {
-                        previewCache.remove(quickIndex)?.let { runCatching { it.recycle() } }
-                        previewCache[quickIndex] = quickBitmap
-                        if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
-                            val qVisible = PdfContinuousGeometry.visiblePages(
-                                layout, zoomNow, scrollNow, safeBounds,
-                            )
-                            // Keep the visible range and both adjacent prefetch bands;
-                            // evict farthest thumbnail only when truly over budget.
-                            val victims = previewCache.keys
-                                .filter { it !in qVisible && it !in quickWindow }
-                                .sortedByDescending { kotlin.math.abs(it - quickIndex) }
-                            victims.forEach { key ->
-                                if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
-                                    previewCache.remove(key)?.let { runCatching { it.recycle() } }
-                                }
-                            }
-                        }
-                        baseTick++
-                        continue
-                    }
-                }
-            }
-            val index = candidates.first()
+            val (index, targetFull) = choice
             val storedSize = pageSizes.getOrNull(index)?.takeIf {
                 it.width > 0f && it.height > 0f
             }
@@ -623,24 +573,7 @@ fun PdfContinuousReaderSurface(
                 }
                 continue
             }
-            // During an active drag/fling, render a low-cost preview first so the
-            // incoming page has visible content sooner. The same worker upgrades it to
-            // full resolution once motion stops; only one PDF renderer is used at a time.
-            val moving = userInteracting || motionJob.value?.isActive == true
-            val visibleDuringMove = PdfContinuousGeometry.visiblePages(
-                layout, zoom, scroll, safeBounds,
-            )
-            // While a finger or fling is active, get an image on screen as fast as
-            // possible: use a thumbnail for every not-yet-cached page, including one
-            // that just entered the viewport. The persistent worker upgrades visible
-            // pages to full resolution as soon as motion stops. If we jump straight
-            // to a full-page render here, a downward-content/upward-looking drag waits
-            // hundreds of ms and the top of the screen stays blank.
-            val renderScale = when {
-                moving && index in visibleDuringMove -> QUICK_RENDER_SCALE
-                moving -> PREVIEW_RENDER_SCALE
-                else -> BASE_RENDER_SCALE
-            }
+            val renderScale = if (targetFull) BASE_RENDER_SCALE else QUICK_RENDER_SCALE
             val pageWidth = (safeBounds.width * renderScale).roundToInt().coerceAtLeast(1)
             val pageHeight = (size.height / size.width * pageWidth).roundToInt().coerceAtLeast(1)
             val bitmap = renderRegionSafely(
@@ -655,38 +588,48 @@ fun PdfContinuousReaderSurface(
                 delay(500)
                 continue
             }
+            if (bitmap.isRecycled) continue
             failed = false
-            if (renderScale < BASE_RENDER_SCALE) {
+            if (targetFull) {
+                baseCache.remove(index)?.let { runCatching { it.recycle() } }
+                baseCache[index] = bitmap
+                previewCache.remove(index)?.let { runCatching { it.recycle() } }
+                val visibleAfter = PdfContinuousGeometry.visiblePages(
+                    layout, zoom, scroll, safeBounds,
+                )
+                val focus = PdfContinuousGeometry.currentPage(
+                    layout, zoom, scroll, safeBounds,
+                ) ?: visibleAfter.firstOrNull() ?: index
+                val halo = (visibleAfter.first - CACHE_KEEP_RADIUS)..
+                    (visibleAfter.last + CACHE_KEEP_RADIUS)
+                // Never evict the just-rendered page in the same iteration: that would
+                // make the next loop choose it again and defeat the progress guarantee.
+                val protectedPages = halo.expandToInclude(index)
+                trimBaseCache(
+                    cache = baseCache,
+                    visible = protectedPages,
+                    focus = focus,
+                    budgetBytes = baseCacheBudgetBytes,
+                )
+            } else {
                 previewCache.remove(index)?.let { runCatching { it.recycle() } }
                 previewCache[index] = bitmap
                 if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
-                    val visible = PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds)
-                    val focus = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds) ?: 0
+                    val visible = PdfContinuousGeometry.visiblePages(
+                        layout, zoom, scroll, safeBounds,
+                    )
+                    val focus = PdfContinuousGeometry.currentPage(
+                        layout, zoom, scroll, safeBounds,
+                    ) ?: 0
                     val victim = previewCache.keys
-                        .filter { it !in visible }
+                        .filter { it !in visible && it != index }
                         .sortedByDescending { kotlin.math.abs(it - focus) }
                         .firstOrNull()
                     if (victim != null) {
                         previewCache.remove(victim)?.let { runCatching { it.recycle() } }
                     }
                 }
-                baseTick++
-                continue
             }
-            if (index !in baseCache) baseCache[index] = bitmap else bitmap.recycle()
-            previewCache.remove(index)?.let { runCatching { it.recycle() } }
-            val visible = PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds)
-            val focus = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds)
-                ?: visible.firstOrNull() ?: index
-            // Protect a one-page halo on each side of the viewport: pages the user just
-            // passed stay cached so reversing direction doesn't immediately show blanks.
-            val protectedPages = (visible.first - CACHE_KEEP_RADIUS)..(visible.last + CACHE_KEEP_RADIUS)
-            trimBaseCache(
-                cache = baseCache,
-                visible = protectedPages,
-                focus = focus,
-                budgetBytes = baseCacheBudgetBytes,
-            )
             baseTick++
         }
     }
@@ -1013,6 +956,9 @@ fun PdfContinuousReaderSurface(
         }
     }
 }
+
+private fun IntRange.expandToInclude(value: Int): IntRange =
+    minOf(first, value)..maxOf(last, value)
 
 /**
  * Recycle pages farthest from the current reading focus when the base bitmap cache grows
