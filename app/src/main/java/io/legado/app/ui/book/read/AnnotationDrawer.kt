@@ -77,6 +77,8 @@ fun AnnotationDrawer(
     onSaveFontSize: (Int) -> Unit,
     onSaveFontWeight: (Int) -> Unit,
     mainChapterIndex: Int,
+    showPanel: Boolean,
+    onShowPanelChange: (Boolean) -> Unit,
 ) {
     val isNight = ReadStyleResolver.isNightTheme()
     // 从持久化设置读色（未设置时回退菜单配色）；切换日/夜主题时重新读取
@@ -97,7 +99,6 @@ fun AnnotationDrawer(
     var searchBody by remember { mutableStateOf("") }
     var searchTarget by remember { mutableIntStateOf(-1) }
 
-    var showPanel by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         if (showPanel) {
             AnnotationPanel(
@@ -117,7 +118,7 @@ fun AnnotationDrawer(
         AnnotationFab(
             expanded = showPanel,
             colorInt = fabColorInt,
-            onClick = { showPanel = !showPanel },
+            onClick = { onShowPanelChange(!showPanel) },
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
