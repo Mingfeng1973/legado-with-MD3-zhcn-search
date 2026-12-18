@@ -109,9 +109,9 @@ private const val MIN_BASE_CACHE_BUDGET_BYTES = 32L * 1024 * 1024
 private const val MAX_BASE_CACHE_BUDGET_BYTES = 80L * 1024 * 1024
 // Geometry shared with the reader's annotation FAB (AnnotationDrawer): it is 32dp
 // square at end=12dp, bottom=44dp, and moves to bottom=320dp when its panel opens.
-// The PDF lock button sits 8dp above it, centered on the same vertical axis.
-private val HorizontalLockButtonSize = 44.dp
-private val HorizontalLockButtonEnd = 6.dp
+// The PDF lock button matches that size and sits 8dp above it on the same axis.
+private val HorizontalLockButtonSize = 32.dp
+private val HorizontalLockButtonEnd = 12.dp
 private val HorizontalLockButtonBottom = 84.dp
 private val HorizontalLockButtonBottomExpanded = 360.dp
 
@@ -1283,7 +1283,8 @@ fun PdfContinuousReaderSurface(
                 )
                 .size(HorizontalLockButtonSize)
                 .background(
-                    color = Color(0xCC222222),
+                    // Match the annotation FAB's translucent look instead of a solid dark disk.
+                    color = Color(0x99222222),
                     shape = CircleShape,
                 )
                 .border(
@@ -1312,8 +1313,12 @@ fun PdfContinuousReaderSurface(
                         Icons.Filled.SwapHoriz
                     },
                     contentDescription = null,
-                    tint = if (horizontalPanLocked) Color(0xFFFFC857) else Color.White,
-                    modifier = Modifier.size(23.dp),
+                    tint = if (horizontalPanLocked) {
+                        Color(0xE6FFC857)
+                    } else {
+                        Color(0xE6FFFFFF)
+                    },
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
