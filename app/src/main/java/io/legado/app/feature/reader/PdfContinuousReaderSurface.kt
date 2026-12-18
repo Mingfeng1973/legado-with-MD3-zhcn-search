@@ -239,15 +239,31 @@ fun PdfContinuousReaderSurface(
             }
             results
         }
-        for (index in initialIndexes) {
-            val size = measuredInitial[index]
-            measuredSizes[index] = size
-            if (size != null && size.width > 0f) {
-                initialAspects[index] = size.height / size.width
+        val nextSizesAfterInitial = pageSizes.copyOf()
+        if (nextSizesAfterInitial.size != count) {
+            // First publish: use what we just measured, then background worker fills the rest.
+            for (index in initialIndexes) {
+                val size = measuredInitial[index]
+                measuredSizes[index] = size
+                if (size != null && size.width > 0f) {
+                    initialAspects[index] = size.height / size.width
+                }
             }
+            pageSizes = measuredSizes
+            aspects = initialAspects
+        } else {
+            // A render already measured more pages while opening. Do not replace those
+            // results with defaults; only add the initial neighborhood.
+            val nextAspects = aspects.copyOf()
+            for (index in initialIndexes) {
+                val size = measuredInitial[index] ?: continue
+                if (size.width <= 0f) continue
+                nextSizesAfterInitial[index] = size
+                nextAspects[index] = size.height / size.width
+            }
+            pageSizes = nextSizesAfterInitial
+            aspects = nextAspects
         }
-        pageSizes = measuredSizes
-        aspects = initialAspects
         // Complete the remaining page aspects in background batches, coalescing updates so
         // each batch invalidates layout once instead of once per page.
         val pendingIndexes = (0 until count).filter { it !in initialIndexes }
@@ -261,6 +277,11 @@ fun PdfContinuousReaderSurface(
                         batchResults[index] = runCatching { current.pageSize(index) }.getOrNull()
                     }
                     withContext(Dispatchers.Main) {
+                        // Merge into the CURRENT arrays. Earlier batches and the render
+                        // worker may have added page sizes while this batch was measured
+                        // on IO; copying `pageSizes` captured at the start of the effect
+                        // would overwrite those discoveries with stale null/estimated
+                        // entries, causing repeated layout changes and lost renders.
                         val nextSizes = pageSizes.copyOf()
                         val nextAspects = aspects.copyOf()
                         var changed = false
@@ -272,7 +293,9 @@ fun PdfContinuousReaderSurface(
                                     nextAspects[index] = aspect
                                     changed = true
                                 }
-                                nextSizes[index] = size
+                                if (nextSizes.getOrNull(index) == null) {
+                                    nextSizes[index] = size
+                                }
                             }
                         }
                         pageSizes = nextSizes
@@ -475,7 +498,13 @@ fun PdfContinuousReaderSurface(
     // two reusable stages: a cheap thumbnail (quickPreviewCache) and a full-resolution
     // base bitmap (baseCache). A page is selected for a stage only if that stage does
     // not already contain it and it is not currently being rendered at that stage.
-    LaunchedEffect(renderer, layout, safeBounds, anchorReady) {
+    val latestLayout = rememberUpdatedState(layout)
+    // Do not key this worker on `layout`: background page-size measurement publishes a
+    // new aspects array in batches, and a keyed effect would cancel the in-flight PDF
+    // render every batch. That repeated cancellation produced periodic blank pages
+    // every few pages while the reader was still measuring its sizes. The worker now
+    // snapshots the latest layout at each iteration and keeps its progress.
+    LaunchedEffect(renderer, safeBounds, anchorReady) {
         val current = renderer ?: return@LaunchedEffect
         if (safeBounds.width <= 0f || safeBounds.height <= 0f) return@LaunchedEffect
         if (cacheWidthPx != safeBounds.width) {
@@ -491,11 +520,16 @@ fun PdfContinuousReaderSurface(
         if (!anchorReady) return@LaunchedEffect
         val prefetchExtra = PdfContinuousGeometry.PREFETCH_EXTRA_PAGES
         while (currentCoroutineContext().isActive) {
+            val layoutNow = latestLayout.value
+            if (layoutNow.pageCount == 0) {
+                delay(PREFETCH_IDLE_DELAY_MS)
+                continue
+            }
             val zoomNow = zoom
             val scrollNow = scroll
             val movingNow = userInteracting || motionJob.value?.isActive == true
             val visibleNow = PdfContinuousGeometry.visiblePages(
-                layout, zoomNow, scrollNow, safeBounds,
+                layoutNow, zoomNow, scrollNow, safeBounds,
             )
             // Each candidate is strictly in a state that has no bitmap for the target
             // stage yet. After a render the page is added to that cache, so the next
@@ -507,7 +541,7 @@ fun PdfContinuousReaderSurface(
             }
             val visibleNeedsFull = visibleNow.firstOrNull { it !in baseCache }
             val prefetchNeedsThumb = PdfContinuousGeometry.prefetchCandidates(
-                layout = layout,
+                layout = layoutNow,
                 zoom = zoomNow,
                 scroll = scrollNow,
                 bounds = safeBounds,
@@ -516,7 +550,7 @@ fun PdfContinuousReaderSurface(
                 direction = scrollingDirection,
             ).firstOrNull()
             val prefetchNeedsFull = PdfContinuousGeometry.prefetchCandidates(
-                layout = layout,
+                layout = layoutNow,
                 zoom = zoomNow,
                 scroll = scrollNow,
                 bounds = safeBounds,
@@ -544,7 +578,7 @@ fun PdfContinuousReaderSurface(
                 // (or a layout/zoom change) rather than spinning on the current state.
                 snapshotFlow {
                     val window = PdfContinuousGeometry.visiblePages(
-                        layout, zoom, scroll, safeBounds, extraPages = prefetchExtra,
+                        layoutNow, zoom, scroll, safeBounds, extraPages = prefetchExtra,
                     )
                     if (window.any { it !in baseCache }) window else null
                 }.filterNotNull().first()
@@ -595,10 +629,10 @@ fun PdfContinuousReaderSurface(
                 baseCache[index] = bitmap
                 previewCache.remove(index)?.let { runCatching { it.recycle() } }
                 val visibleAfter = PdfContinuousGeometry.visiblePages(
-                    layout, zoom, scroll, safeBounds,
+                    layoutNow, zoom, scroll, safeBounds,
                 )
                 val focus = PdfContinuousGeometry.currentPage(
-                    layout, zoom, scroll, safeBounds,
+                    layoutNow, zoom, scroll, safeBounds,
                 ) ?: visibleAfter.firstOrNull() ?: index
                 val halo = (visibleAfter.first - CACHE_KEEP_RADIUS)..
                     (visibleAfter.last + CACHE_KEEP_RADIUS)
@@ -616,10 +650,10 @@ fun PdfContinuousReaderSurface(
                 previewCache[index] = bitmap
                 if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
                     val visible = PdfContinuousGeometry.visiblePages(
-                        layout, zoom, scroll, safeBounds,
+                        layoutNow, zoom, scroll, safeBounds,
                     )
                     val focus = PdfContinuousGeometry.currentPage(
-                        layout, zoom, scroll, safeBounds,
+                        layoutNow, zoom, scroll, safeBounds,
                     ) ?: 0
                     val victim = previewCache.keys
                         .filter { it !in visible && it != index }
