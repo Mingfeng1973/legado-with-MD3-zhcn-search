@@ -78,6 +78,7 @@ private const val BASE_RENDER_SCALE = 1f
 private const val PREVIEW_RENDER_SCALE = 0.5f
 private const val DETAIL_RENDER_SCALE = 1.25f
 private const val MAX_PREVIEW_CACHED_PAGES = 12
+private const val CACHE_KEEP_RADIUS = 2
 private const val PREFETCH_IDLE_DELAY_MS = 48L
 private const val INITIAL_MEASURE_RADIUS = 2
 private const val PAGE_ASPECT_BATCH_SIZE = 16
@@ -491,10 +492,14 @@ fun PdfContinuousReaderSurface(
             val zoomNow = zoom
             val scrollNow = scroll
             val movingNow = userInteracting || motionJob.value?.isActive == true
-            val alreadyRendered = if (movingNow) {
-                baseCache.keys + previewCache.keys
-            } else {
-                baseCache.keys
+            // While moving, visible pages must still be upgraded from preview to full
+            // resolution; only pages outside the visible range can be satisfied by a
+            // preview. Excluding all previewCache entries left reversed scrolls blank.
+            val visibleNow = PdfContinuousGeometry.visiblePages(
+                layout, zoomNow, scrollNow, safeBounds,
+            )
+            val alreadyRendered = baseCache.keys + previewCache.keys.filter {
+                it !in visibleNow
             }
             val candidates = PdfContinuousGeometry.prefetchCandidates(
                 layout = layout,
@@ -549,7 +554,16 @@ fun PdfContinuousReaderSurface(
             // incoming page has visible content sooner. The same worker upgrades it to
             // full resolution once motion stops; only one PDF renderer is used at a time.
             val moving = userInteracting || motionJob.value?.isActive == true
-            val renderScale = if (moving) PREVIEW_RENDER_SCALE else BASE_RENDER_SCALE
+            val visibleDuringMove = PdfContinuousGeometry.visiblePages(
+                layout, zoom, scroll, safeBounds,
+            )
+            // Pages actually on screen get full resolution immediately even during a
+            // drag; only directional prefetch pages use a half-resolution preview.
+            val renderScale = if (moving && index !in visibleDuringMove) {
+                PREVIEW_RENDER_SCALE
+            } else {
+                BASE_RENDER_SCALE
+            }
             val pageWidth = (safeBounds.width * renderScale).roundToInt().coerceAtLeast(1)
             val pageHeight = (size.height / size.width * pageWidth).roundToInt().coerceAtLeast(1)
             val bitmap = renderRegionSafely(
@@ -587,9 +601,12 @@ fun PdfContinuousReaderSurface(
             val visible = PdfContinuousGeometry.visiblePages(layout, zoom, scroll, safeBounds)
             val focus = PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds)
                 ?: visible.firstOrNull() ?: index
+            // Protect a one-page halo on each side of the viewport: pages the user just
+            // passed stay cached so reversing direction doesn't immediately show blanks.
+            val protectedPages = (visible.first - CACHE_KEEP_RADIUS)..(visible.last + CACHE_KEEP_RADIUS)
             trimBaseCache(
                 cache = baseCache,
-                visible = visible,
+                visible = protectedPages,
                 focus = focus,
                 budgetBytes = baseCacheBudgetBytes,
             )
