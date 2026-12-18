@@ -58,6 +58,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -106,6 +107,13 @@ private const val INITIAL_MEASURE_RADIUS = 2
 private const val PAGE_ASPECT_BATCH_SIZE = 16
 private const val MIN_BASE_CACHE_BUDGET_BYTES = 32L * 1024 * 1024
 private const val MAX_BASE_CACHE_BUDGET_BYTES = 80L * 1024 * 1024
+// Geometry shared with the reader's annotation FAB (AnnotationDrawer): it is 32dp
+// square at end=12dp, bottom=44dp, and moves to bottom=320dp when its panel opens.
+// The PDF lock button sits 8dp above it, centered on the same vertical axis.
+private val HorizontalLockButtonSize = 44.dp
+private val HorizontalLockButtonEnd = 6.dp
+private val HorizontalLockButtonBottom = 84.dp
+private val HorizontalLockButtonBottomExpanded = 360.dp
 
 private data class ContinuousPdfTile(
     val bitmap: Bitmap,
@@ -137,6 +145,7 @@ fun PdfContinuousReaderSurface(
     contentPaddingBottom: Int = 0,
     autoPageActive: Boolean = false,
     autoPagePaused: Boolean = false,
+    annotationPanelExpanded: Boolean = false,
     autoReadSpeedSeconds: Int = 60,
     onAutoPageStop: () -> Unit = {},
     canAutoPageTurn: () -> Boolean = { true },
@@ -197,11 +206,24 @@ fun PdfContinuousReaderSurface(
     // diagonal swipe must not shift the page left/right. Pinch zoom still works while
     // locked, and unlocking restores ordinary panning.
     var horizontalPanLocked by rememberSaveable(book.bookUrl) { mutableStateOf(false) }
+    // The lock button is anchored relative to the annotation FAB rather than to the
+    // content padding: when the annotation panel is open, the FAB moves to bottom=320dp
+    // and this button moves with it so the panel cannot cover it.
+    val lockButtonBottomDp = if (annotationPanelExpanded) {
+        HorizontalLockButtonBottomExpanded
+    } else {
+        HorizontalLockButtonBottom
+    }
     // Pixels for the lock button. Computed in composition so the pointerInput block can
     // exclude its hit area without reading LocalDensity from a non-composable scope.
-    val lockButtonDensity = androidx.compose.ui.platform.LocalDensity.current
-    val lockButtonSizePx = with(lockButtonDensity) { 44.dp.toPx() }
-    val lockButtonMarginPx = with(lockButtonDensity) { 14.dp.toPx() }
+    val lockButtonDensity = LocalDensity.current
+    val lockButtonSizePx = with(lockButtonDensity) { HorizontalLockButtonSize.toPx() }
+    val lockButtonEndPx = with(lockButtonDensity) { HorizontalLockButtonEnd.toPx() }
+    val lockButtonBottomPx = with(lockButtonDensity) { lockButtonBottomDp.toPx() }
+    val latestLockButtonSizePx = rememberUpdatedState(lockButtonSizePx)
+    val latestLockButtonEndPx = rememberUpdatedState(lockButtonEndPx)
+    val latestLockButtonBottomPx = rememberUpdatedState(lockButtonBottomPx)
+    val latestViewport = rememberUpdatedState(viewport)
     val baseCacheBudgetBytes = remember(book.bookUrl) {
         // Keep enough full-width pages to cover the visible range plus several prefetched
         // pages, without taking a fixed large share of a small device heap.
@@ -984,14 +1006,19 @@ fun PdfContinuousReaderSurface(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     // The button is a sibling overlay inside this Box, so ignore a press on
                     // its circle and let clickable handle it; otherwise the page-level
-                    // handler can fire a tap turn/menu at the same time.
-                    val buttonSizePx = lockButtonSizePx
-                    val buttonMarginPx = lockButtonMarginPx
-                    val downBounds = latestGestureBounds.value
-                    val buttonLeft = downBounds.right - buttonMarginPx - buttonSizePx
-                    val buttonTop = downBounds.bottom - buttonMarginPx - buttonSizePx
-                    if (down.position.x in buttonLeft..(downBounds.right - buttonMarginPx) &&
-                        down.position.y in buttonTop..(downBounds.bottom - buttonMarginPx)
+                    // handler can fire a tap turn/menu at the same time. Use the full
+                    // surface size (not safeBounds) because the lock button is anchored to
+                    // the same screen edge as the annotation FAB, outside content padding.
+                    val buttonSizePx = latestLockButtonSizePx.value
+                    val buttonEndPx = latestLockButtonEndPx.value
+                    val buttonBottomPx = latestLockButtonBottomPx.value
+                    val surfaceSize = latestViewport.value
+                    val buttonRight = surfaceSize.width - buttonEndPx
+                    val buttonLeft = buttonRight - buttonSizePx
+                    val buttonBottom = surfaceSize.height - buttonBottomPx
+                    val buttonTop = buttonBottom - buttonSizePx
+                    if (down.position.x in buttonLeft..buttonRight &&
+                        down.position.y in buttonTop..buttonBottom
                     ) {
                         latestOnInteraction()
                         while (true) {
@@ -1242,21 +1269,19 @@ fun PdfContinuousReaderSurface(
         } else if (!failed && baseCache.isEmpty() && previewCache.isEmpty() && detailTile == null) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
-        // PDF-only floating control at the bottom-right of the page area. It is a
+        // PDF-only floating control, centered above the annotation FAB. It is a
         // sibling of the gesture Canvas, so taps on it never become page drags/turns.
-        // The state is saveable per book, so rotation keeps the chosen lock.
+        // It follows the FAB upward when the annotation panel opens (the panel is
+        // drawn above this surface and must not cover the lock button). The state is
+        // saveable per book, so rotation keeps the chosen lock.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(
-                    end = with(lockButtonDensity) {
-                        contentPaddingRight.toDp() + 14.dp
-                    },
-                    bottom = with(lockButtonDensity) {
-                        contentPaddingBottom.toDp() + 14.dp
-                    },
+                    end = HorizontalLockButtonEnd,
+                    bottom = lockButtonBottomDp,
                 )
-                .size(44.dp)
+                .size(HorizontalLockButtonSize)
                 .background(
                     color = Color(0xCC222222),
                     shape = CircleShape,
