@@ -535,6 +535,16 @@ fun ReadConfigScreen(
                         )
                     }
 
+                    Setting(ReadSetting.ShowFlingTuningPanel) {
+                        SwitchSettingItem(
+                            title = stringResource(ReadSetting.ShowFlingTuningPanel.titleRes),
+                            checked = settings.showFlingTuningPanel,
+                            onCheckedChange = {
+                                onIntent(ReadConfigIntent.ShowFlingTuningPanelChanged(it))
+                            }
+                        )
+                    }
+
                     Setting(ReadSetting.ClickRegions) {
                         ClickableSettingItem(
                             title = stringResource(ReadSetting.ClickRegions.titleRes),
