@@ -122,6 +122,7 @@ object ReadBookConfig {
     val brightnessVwPos get() = readSettings.brightnessVwPos
     val readBrightness get() = readSettings.readBrightness
     val brightnessAuto get() = readSettings.brightnessAuto
+    val edgeBrightnessGesture get() = readSettings.edgeBrightnessGesture
     val styleSelect get() = if (ReadSessionState.isComic) comicStyleSelect else readStyleSelect
     val readMenuColorMode get() = readSettings.readMenuColorMode.coerceIn(0, 1)
     val readMenuIconStyle get() = readSettings.readMenuIconStyle.coerceIn(0, 2)
