@@ -2,6 +2,8 @@ package io.legado.app.feature.reader.core.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import io.legado.app.help.config.AppConfigStore
 import splitties.init.appCtx
 
@@ -47,80 +49,85 @@ object FlingTuning {
         appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     }.getOrNull()
 
-    // Keep the hot gesture path off SharedPreferences disk reads. Values are loaded
-    // once and updated as the test panel moves.
-    private var loaded = false
-    private var cachedGain = DEFAULT_GAIN
-    private var cachedMin = DEFAULT_MIN_SPEED
-    private var cachedMax = DEFAULT_MAX_SPEED
-    private var cachedDecay = DEFAULT_DECAY
-    private var cachedFriction = DEFAULT_FRICTION
-    private var cachedThreshold = DEFAULT_THRESHOLD
-
-    private fun ensureLoaded() {
-        if (loaded) return
-        val p = prefs() ?: return
-        cachedGain = p.getFloat(KEY_GAIN, DEFAULT_GAIN)
-            .coerceIn(MIN_GAIN, MAX_GAIN)
-        cachedMin = p.getFloat(KEY_MIN, DEFAULT_MIN_SPEED)
-            .coerceIn(MIN_FLOOR, MAX_FLOOR)
-        cachedMax = p.getFloat(KEY_MAX, DEFAULT_MAX_SPEED)
-            .coerceIn(MIN_CEIL, MAX_CEIL)
-        cachedDecay = p.getInt(KEY_DECAY, DEFAULT_DECAY)
-            .coerceIn(DECAY_SPLINE, DECAY_EXPONENTIAL)
-        cachedFriction = p.getFloat(KEY_FRICTION, DEFAULT_FRICTION)
-            .coerceIn(MIN_FRICTION, MAX_FRICTION)
-        cachedThreshold = p.getFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD)
-            .coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
-        loaded = true
+    // Values are snapshot state so the test panel's edits invalidate the reader's
+    // composition immediately: the decay spec is remembered from these reads, and a plain
+    // object field would keep the old spec until some unrelated recomposition (previously
+    // a restart). Loading happens once, lazily, from SharedPreferences.
+    private class TuningValues(prefs: SharedPreferences?) {
+        val gain = mutableFloatStateOf(
+            (prefs?.getFloat(KEY_GAIN, DEFAULT_GAIN) ?: DEFAULT_GAIN)
+                .coerceIn(MIN_GAIN, MAX_GAIN),
+        )
+        val minSpeed = mutableFloatStateOf(
+            (prefs?.getFloat(KEY_MIN, DEFAULT_MIN_SPEED) ?: DEFAULT_MIN_SPEED)
+                .coerceIn(MIN_FLOOR, MAX_FLOOR),
+        )
+        val maxSpeed = mutableFloatStateOf(
+            (prefs?.getFloat(KEY_MAX, DEFAULT_MAX_SPEED) ?: DEFAULT_MAX_SPEED)
+                .coerceIn(MIN_CEIL, MAX_CEIL),
+        )
+        val decayMode = mutableIntStateOf(
+            (prefs?.getInt(KEY_DECAY, DEFAULT_DECAY) ?: DEFAULT_DECAY)
+                .coerceIn(DECAY_SPLINE, DECAY_EXPONENTIAL),
+        )
+        val friction = mutableFloatStateOf(
+            (prefs?.getFloat(KEY_FRICTION, DEFAULT_FRICTION) ?: DEFAULT_FRICTION)
+                .coerceIn(MIN_FRICTION, MAX_FRICTION),
+        )
+        val threshold = mutableFloatStateOf(
+            (prefs?.getFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD) ?: DEFAULT_THRESHOLD)
+                .coerceIn(MIN_THRESHOLD, MAX_THRESHOLD),
+        )
     }
 
+    private val values by lazy { TuningValues(prefs()) }
+
     var gain: Float
-        get() { ensureLoaded(); return cachedGain }
+        get() = values.gain.floatValue
         set(value) {
-            ensureLoaded()
-            cachedGain = value.coerceIn(MIN_GAIN, MAX_GAIN)
-            prefs()?.edit()?.putFloat(KEY_GAIN, cachedGain)?.apply()
+            val next = value.coerceIn(MIN_GAIN, MAX_GAIN)
+            values.gain.floatValue = next
+            prefs()?.edit()?.putFloat(KEY_GAIN, next)?.apply()
         }
 
     var minSpeed: Float
-        get() { ensureLoaded(); return cachedMin }
+        get() = values.minSpeed.floatValue
         set(value) {
-            ensureLoaded()
-            cachedMin = value.coerceIn(MIN_FLOOR, MAX_FLOOR)
-            prefs()?.edit()?.putFloat(KEY_MIN, cachedMin)?.apply()
+            val next = value.coerceIn(MIN_FLOOR, MAX_FLOOR)
+            values.minSpeed.floatValue = next
+            prefs()?.edit()?.putFloat(KEY_MIN, next)?.apply()
         }
 
     var maxSpeed: Float
-        get() { ensureLoaded(); return cachedMax }
+        get() = values.maxSpeed.floatValue
         set(value) {
-            ensureLoaded()
-            cachedMax = value.coerceIn(MIN_CEIL, MAX_CEIL)
-            prefs()?.edit()?.putFloat(KEY_MAX, cachedMax)?.apply()
+            val next = value.coerceIn(MIN_CEIL, MAX_CEIL)
+            values.maxSpeed.floatValue = next
+            prefs()?.edit()?.putFloat(KEY_MAX, next)?.apply()
         }
 
     var decayMode: Int
-        get() { ensureLoaded(); return cachedDecay }
+        get() = values.decayMode.intValue
         set(value) {
-            ensureLoaded()
-            cachedDecay = value.coerceIn(DECAY_SPLINE, DECAY_EXPONENTIAL)
-            prefs()?.edit()?.putInt(KEY_DECAY, cachedDecay)?.apply()
+            val next = value.coerceIn(DECAY_SPLINE, DECAY_EXPONENTIAL)
+            values.decayMode.intValue = next
+            prefs()?.edit()?.putInt(KEY_DECAY, next)?.apply()
         }
 
     var frictionMultiplier: Float
-        get() { ensureLoaded(); return cachedFriction }
+        get() = values.friction.floatValue
         set(value) {
-            ensureLoaded()
-            cachedFriction = value.coerceIn(MIN_FRICTION, MAX_FRICTION)
-            prefs()?.edit()?.putFloat(KEY_FRICTION, cachedFriction)?.apply()
+            val next = value.coerceIn(MIN_FRICTION, MAX_FRICTION)
+            values.friction.floatValue = next
+            prefs()?.edit()?.putFloat(KEY_FRICTION, next)?.apply()
         }
 
     var absVelocityThreshold: Float
-        get() { ensureLoaded(); return cachedThreshold }
+        get() = values.threshold.floatValue
         set(value) {
-            ensureLoaded()
-            cachedThreshold = value.coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
-            prefs()?.edit()?.putFloat(KEY_THRESHOLD, cachedThreshold)?.apply()
+            val next = value.coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
+            values.threshold.floatValue = next
+            prefs()?.edit()?.putFloat(KEY_THRESHOLD, next)?.apply()
         }
 
     fun tunedSpeed(rawSpeed: Float): Float = calculate(
@@ -147,13 +154,12 @@ object FlingTuning {
     private const val PANEL_KEY = io.legado.app.constant.PreferKey.showFlingTuningPanel
 
     fun resetDefaults() {
-        cachedGain = DEFAULT_GAIN
-        cachedMin = DEFAULT_MIN_SPEED
-        cachedMax = DEFAULT_MAX_SPEED
-        cachedDecay = DEFAULT_DECAY
-        cachedFriction = DEFAULT_FRICTION
-        cachedThreshold = DEFAULT_THRESHOLD
-        loaded = true
+        values.gain.floatValue = DEFAULT_GAIN
+        values.minSpeed.floatValue = DEFAULT_MIN_SPEED
+        values.maxSpeed.floatValue = DEFAULT_MAX_SPEED
+        values.decayMode.intValue = DEFAULT_DECAY
+        values.friction.floatValue = DEFAULT_FRICTION
+        values.threshold.floatValue = DEFAULT_THRESHOLD
         prefs()?.edit()
             ?.putFloat(KEY_GAIN, DEFAULT_GAIN)
             ?.putFloat(KEY_MIN, DEFAULT_MIN_SPEED)
