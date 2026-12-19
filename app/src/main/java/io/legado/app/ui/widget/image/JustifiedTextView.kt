@@ -34,12 +34,25 @@ class JustifiedTextView @JvmOverloads constructor(
     private var lineHeightPx = 64f
     private var curTypeface: Typeface? = null
 
-    private data class Line(val text: String, val baseline: Float, val startLeft: Float, val gapPx: Float)
+    private data class Line(
+        val text: String,
+        val baseline: Float,
+        val startLeft: Float,
+        val gapPx: Float,
+        /** Range of visible characters in the source text passed to [setContent]. */
+        val sourceStart: Int,
+        val sourceEnd: Int,
+    )
     private var lines = listOf<Line>()
     private var totalLines = 0
     private var lastText: String? = null
 
     fun setContent(text: String, color: Int, sizePx: Float, typeface: Typeface? = null) {
+        // 面板其它状态（滑块拖动、配色等）重组时 AndroidView.update 会重复调用这里；
+        // 内容/字号/字体没变就不必重新断行与映射。
+        if (lastText == text && textColor == color &&
+            fontSizePx == sizePx && curTypeface == typeface
+        ) return
         lastText = text
         textColor = color
         fontSizePx = sizePx
@@ -52,6 +65,47 @@ class JustifiedTextView @JvmOverloads constructor(
     }
 
     fun contentHeight(): Int = (totalLines * lineHeightPx).toInt() + paddingTop + paddingBottom
+
+    /**
+     * Y offset (relative to this view) of the line containing [index] in the source text
+     * passed to [setContent]. The rendered lines drop line breaks and insert the paragraph
+     * indent, so a character-count ratio drifts from the real scroll position; this mapping
+     * lets search results jump to the actual line.
+     */
+    fun yForTextIndex(index: Int): Float? {
+        if (lines.isEmpty()) return null
+        var low = 0
+        var high = lines.size - 1
+        var match = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val line = lines[mid]
+            when {
+                index < line.sourceStart -> high = mid - 1
+                index >= line.sourceEnd -> low = mid + 1
+                else -> {
+                    match = mid
+                    break
+                }
+            }
+        }
+        val target = if (match >= 0) {
+            lines[match]
+        } else {
+            // The index sits in whitespace the renderer dropped; use the closest line.
+            var nearest = lines[0]
+            var best = kotlin.math.abs(nearest.sourceStart - index)
+            for (line in lines) {
+                val distance = kotlin.math.abs(line.sourceStart - index)
+                if (distance < best) {
+                    best = distance
+                    nearest = line
+                }
+            }
+            nearest
+        }
+        return target.baseline - fontSizePx
+    }
 
     /** 与主窗一致：Android 10 及更早非 linearText 下 Minikin 把字距取整 */
     private fun minikinLetterSpacingPx(gapPx: Float): Float =
@@ -68,19 +122,56 @@ class JustifiedTextView @JvmOverloads constructor(
                 - paddingLeft - paddingRight).coerceAtLeast(1)
         val out = mutableListOf<Line>()
         var lineIndex = 0
+        // Map each character of the flattened text back to its source index: rendering drops
+        // line breaks and inserts the paragraph indent itself, so search positions cannot be
+        // translated by a plain character ratio.
+        val rawBuilder = StringBuilder(text.length)
+        val rawSource = IntArray(text.length)
+        var rawLength = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch == '\r' || ch == '\n') continue
+            rawBuilder.append(ch)
+            rawSource[rawLength++] = i
+        }
+        val raw = rawBuilder.toString()
         // legado 把 EPUB 的 <p> 转成“　　”：既作段落分隔、又作段首缩进。
         // 按“　　”切段，每段首补回“　　”以实现中文段首缩进两格。
-        val raw = text.replace("\r", "").replace("\n", "")
-        val paragraphs = raw.split("　　").filter { it.isNotBlank() }
-        paragraphs.forEachIndexed { pIndex, paragraph ->
-            val clean = ("　　" + paragraph.trim()).trimEnd()
+        val paragraphRanges = ArrayList<IntRange>()
+        var cursor = 0
+        while (cursor <= raw.length) {
+            val delimiter = raw.indexOf("　　", cursor)
+            if (delimiter < 0) {
+                if (cursor < raw.length) paragraphRanges += cursor until raw.length
+                break
+            }
+            if (cursor < delimiter) paragraphRanges += cursor until delimiter
+            cursor = delimiter + 2
+        }
+        val paragraphs = paragraphRanges.filter { raw.substring(it).isNotBlank() }
+        paragraphs.forEachIndexed { pIndex, range ->
+            val paragraph = raw.substring(range)
+            val trimmed = paragraph.trim()
+            val clean = ("　　" + trimmed).trimEnd()
             if (clean.isNotEmpty()) {
+                val trimmedOffset = paragraph.indexOf(trimmed)
+                val cleanToSource = IntArray(clean.length) { idx ->
+                    val inTrimmed = idx - 2
+                    if (inTrimmed < 0 || inTrimmed >= trimmed.length) {
+                        -1
+                    } else {
+                        val rawIndex = range.first + trimmedOffset + inTrimmed
+                        if (rawIndex in 0 until rawLength) rawSource[rawIndex] else -1
+                    }
+                }
                 // 拆字素并测宽
                 val clusters = ArrayList<String>()
+                val clusterStarts = ArrayList<Int>()
                 var ci = 0
                 while (ci < clean.length) {
                     val cp = clean.codePointAt(ci)
                     val n = Character.charCount(cp)
+                    clusterStarts += ci
                     clusters += clean.substring(ci, ci + n)
                     ci += n
                 }
@@ -109,7 +200,33 @@ class JustifiedTextView @JvmOverloads constructor(
                     val lineText = clusters.subList(from, to).joinToString("")
                     val baseline = paddingTop + fontSizePx + lineIndex * lineHeightPx
                     val startLeft = paddingLeft.toFloat() - minikinLeadingHalfSpacingPx(gapPx)
-                    out += Line(lineText, baseline, startLeft, gapPx)
+                    val firstChar = clusterStarts[from]
+                    val lastCharExclusive =
+                        if (to < clusterStarts.size) clusterStarts[to] else clean.length
+                    var sourceStart = -1
+                    var sourceEnd = -1
+                    for (k in firstChar until lastCharExclusive) {
+                        val source = cleanToSource[k]
+                        if (source >= 0) {
+                            if (sourceStart < 0) sourceStart = source
+                            sourceEnd = source + 1
+                        }
+                    }
+                    if (sourceStart < 0) {
+                        // Only the synthetic indent landed on this line; keep ranges ordered.
+                        val fallback =
+                            if (range.first in 0 until rawLength) rawSource[range.first] else 0
+                        sourceStart = fallback
+                        sourceEnd = fallback + 1
+                    }
+                    out += Line(
+                        text = lineText,
+                        baseline = baseline,
+                        startLeft = startLeft,
+                        gapPx = gapPx,
+                        sourceStart = sourceStart,
+                        sourceEnd = sourceEnd,
+                    )
                     lineIndex++
                 }
             }
