@@ -199,6 +199,7 @@ object PreferKey {
     const val videoDanmakuShow = "videoDanmakuShow"
     const val videoFloatingEnabled = "videoFloatingEnabled"
     const val brightnessVwPos = "brightnessVwPos"
+    const val edgeBrightnessGesture = "edgeBrightnessGesture"
     const val readBrightnessControlPosition = "readBrightnessControlPosition"
     const val brightnessAuto = "brightnessAuto"
     const val shrinkDatabase = "shrinkDatabase"
