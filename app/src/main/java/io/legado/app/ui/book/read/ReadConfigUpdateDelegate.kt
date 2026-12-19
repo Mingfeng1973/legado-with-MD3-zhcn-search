@@ -584,6 +584,11 @@ class ReadConfigUpdateDelegate(
                 }
             }
 
+            is ConfigUpdate.EdgeBrightnessGesture -> {
+                scope.launch {
+                    readSettingsRepository.setEdgeBrightnessGesture(update.value)
+                }
+            }
             is ConfigUpdate.BrightnessAuto -> {
                 host.updateMenuConfig {
                     it.copy(brightnessAuto = update.value)
