@@ -25,18 +25,21 @@ object FlingTuning {
     const val MAX_FLOOR = 3000f
     const val MIN_CEIL = 2000f
     const val MAX_CEIL = 20000f
-    const val DEFAULT_GAIN = 2.0f
-    const val DEFAULT_MIN_SPEED = 0f
-    const val DEFAULT_MAX_SPEED = 20000f
+    // v50 把默认改成指数衰减 + 摩擦 0.3 + 2.0× 初速度后，fling 尾段拖得又长又慢，
+    // 电子书与 PDF 都出现「快停止时卡一下」的掉帧。改回 v49 的手感：系统 spline 曲线 +
+    // 1.8× 初速度 + 上限 12000，仅当用户在测试面板里主动调过才覆盖。
+    const val DEFAULT_GAIN = 1.8f
+    const val DEFAULT_MIN_SPEED = 1100f
+    const val DEFAULT_MAX_SPEED = 12000f
     const val MIN_FRICTION = 0.3f
     const val MAX_FRICTION = 3.0f
     const val MIN_THRESHOLD = 0.5f
     const val MAX_THRESHOLD = 20f
     const val DECAY_SPLINE = 0
     const val DECAY_EXPONENTIAL = 1
-    const val DEFAULT_DECAY = DECAY_EXPONENTIAL
-    const val DEFAULT_FRICTION = 0.3f
-    const val DEFAULT_THRESHOLD = 10f
+    const val DEFAULT_DECAY = DECAY_SPLINE
+    const val DEFAULT_FRICTION = 0.82f
+    const val DEFAULT_THRESHOLD = 1f
     /** 测试期显示阅读页悬浮调参按钮；确认参数后应设回 false 并移除面板。 */
     const val TEST_PANEL_ENABLED = true
 
