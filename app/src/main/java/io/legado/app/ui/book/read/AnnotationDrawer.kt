@@ -268,6 +268,10 @@ private fun AnnotationPanel(
     var loading by remember { mutableStateOf(true) }
     var loadGeneration by remember { mutableIntStateOf(0) }
     val scrollState = rememberScrollState()
+    // 正文已按换行/分段缩进重新排版，搜索定位需要向该 View 查询"原文字符索引 → 行 y"。
+    val bodyViewHolder = remember {
+        arrayOfNulls<io.legado.app.ui.widget.image.JustifiedTextView>(1)
+    }
 
     fun load(index: Int) {
         if (chapterCount <= 0) {
@@ -301,13 +305,18 @@ private fun AnnotationPanel(
 
     LaunchedEffect(Unit) { load(chapterIndex) }
 
-    // 搜索结果选中后：按比例滚动到正文对应位置
+    // 搜索结果选中后：用渲染后的行位置精确滚动（不再用字符占比估算）
     LaunchedEffect(searchTarget) {
         if (searchTarget >= 0 && body.isNotBlank()) {
-            val ratio = searchTarget.toFloat() / body.length.coerceAtLeast(1)
             kotlinx.coroutines.delay(100)
             val max = scrollState.maxValue
-            if (max > 0) scrollState.animateScrollTo((max * ratio).toInt())
+            if (max > 0) {
+                val targetY = bodyViewHolder[0]?.yForTextIndex(searchTarget)
+                val target = targetY?.roundToInt() ?: (max * (
+                        searchTarget.toFloat() / body.length.coerceAtLeast(1)
+                        )).toInt()
+                scrollState.animateScrollTo(target.coerceIn(0, max))
+            }
             onSearchTargetConsumed()
         }
     }
@@ -368,7 +377,8 @@ private fun AnnotationPanel(
                 )
             }
             val density = androidx.compose.ui.platform.LocalDensity.current
-            val bodySize = fontSize.toFloat() * density.fontScale * density.density
+            // 注释字号只由面板里的字号设置决定，不跟随系统/UI 字体缩放。
+            val bodySize = fontSize.toFloat() * density.density
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -379,10 +389,14 @@ private fun AnnotationPanel(
                 androidx.compose.ui.viewinterop.AndroidView(
                     factory = { ctx ->
                         io.legado.app.ui.widget.image.JustifiedTextView(ctx).apply {
+                            bodyViewHolder[0] = this
                             setContent(body, panelContent.toArgb(), bodySize, bodyTypeface)
                         }
                     },
-                    update = { view -> view.setContent(body, panelContent.toArgb(), bodySize, bodyTypeface) },
+                    update = { view ->
+                        bodyViewHolder[0] = view
+                        view.setContent(body, panelContent.toArgb(), bodySize, bodyTypeface)
+                    },
                 )
             }
             // 章节滑块 + 调色按钮
