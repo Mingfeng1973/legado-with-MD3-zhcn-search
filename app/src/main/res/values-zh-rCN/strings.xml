@@ -1104,6 +1104,9 @@
     <string name="wrong_format">格式不对</string>
     <string name="error">错误</string>
     <string name="show_brightness_view">显示亮度调节控件</string>
+    <string name="edge_brightness_gesture">左右边缘上下滑动调亮度</string>
+    <string name="edge_brightness_gesture_summary">在屏幕左侧或右侧边缘单指上下滑动调节阅读亮度，菜单打开时不触发</string>
+    <string name="edge_brightness_hud">亮度 %1$d%%</string>
     <string name="brightness_bar_off">关闭</string>
     <string name="brightness_bar_horizontal">横排</string>
     <string name="brightness_bar_vertical">竖排</string>
