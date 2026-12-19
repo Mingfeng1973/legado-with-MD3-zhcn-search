@@ -319,6 +319,8 @@ fun ReaderCanvasSurface(
     val scrollDecay = if (tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL) {
         exponentialSpec
     } else splineSpec
+    // 手势协程从首次组合起常驻；用户/面板改了衰减参数后只有让它每帧读最新 spec 才立即生效。
+    val latestScrollDecay by rememberUpdatedState(scrollDecay)
     var displayOffset by remember { mutableFloatStateOf(0f) }
     var transition by remember { mutableStateOf(ReaderPageTransition()) }
     // 换页分支的判定只依赖低频状态：`transition` 每帧都会因 `offsetPx` 变化而失效，
@@ -1724,7 +1726,7 @@ fun ReaderCanvasSurface(
                             scrollMotionActive = true
                             try {
                                 var lastValue = 0f
-                                Animatable(0f).animateDecay(velocity, scrollDecay) {
+                                Animatable(0f).animateDecay(velocity, latestScrollDecay) {
                                     val delta = value - lastValue
                                     lastValue = value
                                     val window = currentPageWindow()
