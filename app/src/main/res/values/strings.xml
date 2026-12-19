@@ -1136,6 +1136,9 @@
     <string name="wrong_format">Wrong format</string>
     <string name="error">Error</string>
     <string name="show_brightness_view">Show Brightness Widget</string>
+    <string name="edge_brightness_gesture">Swipe edges to adjust brightness</string>
+    <string name="edge_brightness_gesture_summary">Drag vertically along the left or right screen edge to adjust reading brightness; disabled while menus are open</string>
+    <string name="edge_brightness_hud">Brightness %1$d%%</string>
     <string name="brightness_bar_off">Off</string>
     <string name="brightness_bar_horizontal">Horizontal</string>
     <string name="brightness_bar_vertical">Vertical</string>
