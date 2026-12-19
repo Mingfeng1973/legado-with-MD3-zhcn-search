@@ -119,6 +119,7 @@ private fun ReadConfigIntent.toSettingsTransform(): (ReadSettings) -> ReadSettin
     is ReadConfigIntent.UseZhLayoutChanged -> { settings -> settings.copy(useZhLayout = value) }
     is ReadConfigIntent.ShowBrightnessViewChanged -> { settings -> settings.copy(showBrightnessView = value) }
     is ReadConfigIntent.BrightnessVwPosChanged -> { settings -> settings.copy(brightnessVwPos = value) }
+    is ReadConfigIntent.EdgeBrightnessGestureChanged -> { settings -> settings.copy(edgeBrightnessGesture = value) }
     is ReadConfigIntent.UseUnderlineChanged -> { settings -> settings.copy(useUnderline = value) }
     is ReadConfigIntent.ReadSliderModeChanged -> { settings -> settings.copy(readSliderMode = value) }
     is ReadConfigIntent.DoubleHorizontalPageChanged -> { settings -> settings.copy(doubleHorizontalPage = value) }
@@ -198,6 +199,7 @@ private fun ReadSettings.toUiState(
         showBrightnessView = showBrightnessView,
         brightnessVwPos = brightnessVwPos,
         brightnessAuto = brightnessAuto,
+        edgeBrightnessGesture = edgeBrightnessGesture,
         useUnderline = useUnderline,
         readSliderMode = readSliderMode,
         doubleHorizontalPage = doubleHorizontalPage,
