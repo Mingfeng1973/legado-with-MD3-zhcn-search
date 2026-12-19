@@ -94,6 +94,9 @@ class ReadSettingsRepository(
     suspend fun setBrightnessAuto(value: Boolean) =
         settingsRepository.putBoolean(PreferKey.brightnessAuto, value)
 
+    suspend fun setEdgeBrightnessGesture(value: Boolean) =
+        settingsRepository.putBoolean(PreferKey.edgeBrightnessGesture, value)
+
     suspend fun setUseUnderline(value: Boolean) =
         settingsRepository.putBoolean(PreferKey.useUnderline, value)
 
@@ -405,6 +408,7 @@ class ReadSettingsRepository(
                 ?: "1",
             readBrightness = compatDsValue(Keys.ReadBrightness, 100),
             brightnessAuto = compatDsValue(Keys.BrightnessAuto, true),
+            edgeBrightnessGesture = compatDsValue(Keys.EdgeBrightnessGesture, true),
             useUnderline = compatDsValue(Keys.UseUnderline, false),
             readSliderMode = compatDsValue(Keys.ReadSliderMode, "0"),
             doubleHorizontalPage = compatDsValue(Keys.DoubleHorizontalPage, "0"),
@@ -546,6 +550,7 @@ class ReadSettingsRepository(
         val ThemeGridColumns = intPreferencesKey(PreferKey.themeGridColumns)
         val ReadBrightness = intPreferencesKey(PreferKey.brightness)
         val BrightnessAuto = booleanPreferencesKey(PreferKey.brightnessAuto)
+        val EdgeBrightnessGesture = booleanPreferencesKey(PreferKey.edgeBrightnessGesture)
         val UseUnderline = booleanPreferencesKey(PreferKey.useUnderline)
         val ReadSliderMode = stringPreferencesKey(PreferKey.readSliderMode)
         val DoubleHorizontalPage = stringPreferencesKey(PreferKey.doublePageHorizontal)
@@ -696,6 +701,7 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readBrightnessControlPosition to brightnessVwPos,
     PreferKey.brightness to readBrightness,
     PreferKey.brightnessAuto to brightnessAuto,
+    PreferKey.edgeBrightnessGesture to edgeBrightnessGesture,
     PreferKey.useUnderline to useUnderline,
     PreferKey.readSliderMode to readSliderMode,
     PreferKey.doublePageHorizontal to doubleHorizontalPage,
