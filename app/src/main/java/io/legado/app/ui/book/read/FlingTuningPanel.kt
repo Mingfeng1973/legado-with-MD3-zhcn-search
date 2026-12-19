@@ -67,7 +67,7 @@ fun FlingTuningPanel() {
                     .align(Alignment.TopEnd)
                     .padding(top = 72.dp, end = 10.dp)
                     .width(286.dp)
-                    .background(Color(0xF4FFF8E8), RoundedCornerShape(12.dp))
+                    .background(Color(0xFFFFF8E8), RoundedCornerShape(12.dp))
                     .padding(12.dp),
             ) {
                 Row(
@@ -110,7 +110,7 @@ fun FlingTuningPanel() {
                     modifier = Modifier.padding(top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AppText("衰减方式", color = Color.White, fontSize = 12.sp)
+                    AppText("衰减方式", color = Color(0xFF2A2A2A), fontSize = 12.sp)
                     Box(Modifier.weight(1f))
                     AppText(
                         if (decayDraft == FlingTuning.DECAY_EXPONENTIAL) "指数（可调摩擦）" else "系统",
@@ -167,7 +167,7 @@ fun FlingTuningPanel() {
         Box(
             modifier = Modifier
                 .offset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
-                .background(Color(0xF0FFF8E8), RoundedCornerShape(50))
+                .background(Color(0xFF2F6FA3), RoundedCornerShape(50))
                 .clickable { expanded = !expanded }
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -192,7 +192,7 @@ fun FlingTuningPanel() {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            AppText("调", color = Color(0xFF2A2A2A), fontSize = 14.sp)
+            AppText("调", color = Color.White, fontSize = 14.sp)
         }
     }
 }
