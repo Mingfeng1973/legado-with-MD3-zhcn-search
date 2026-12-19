@@ -223,6 +223,9 @@ class ReadBookController(
 
         /** 自适应扩容的硬上限；`LruCache.maxSize` 只是上界，不预分配。 */
         const val READER_IMAGE_CACHE_MAX_BYTES = 128 * 1024 * 1024
+
+        /** PDF 跨章切换在滚动停稳后的延迟，避免在滚动帧里同步清章/重排版。 */
+        const val PDF_CHAPTER_COMMIT_SETTLE_MS = 300L
     }
 
     private fun readerImageCacheKey(
@@ -3114,19 +3117,24 @@ class ReadBookController(
             }
         }
         if (match >= 0) {
-            composePdfProgressJob?.cancel()
             val page = pages[match]
             val targetChapter = page.id.chapterIndex
             if (targetChapter != ReadBook.durChapterIndex) {
-                ReadBook.openChapter(
-                    index = targetChapter,
-                    durChapterPos = ReaderPageNavigator.pageStart(page),
-                    upContent = false,
-                )
+                // 跨章切换（openChapter 会清旧章、重排版、落进度、预取邻章）不能在滚动帧里
+                // 同步做——PDF 每章 PAGE_SIZE=10 页，"某两个页面交界经过上方 1/3"正是章边界，
+                // 同步 openChapter 就是那一帧的卡顿。延迟到滚动停稳后再切，界面先自然滚过去。
+                schedulePdfChapterCommit {
+                    ReadBook.openChapter(
+                        index = targetChapter,
+                        durChapterPos = ReaderPageNavigator.pageStart(page),
+                        upContent = false,
+                    )
+                }
                 pageChanged = true
                 return
             }
             if (match == directReaderPageIndex) return
+            composePdfProgressJob?.cancel()
             directReaderPageIndex = match
             commitManualReaderPage(match)
             publishDirectReaderWindow(match)
@@ -3139,12 +3147,13 @@ class ReadBookController(
         val position = ReadBook.readerPagination(targetChapter)?.pageStart(localPage)
             ?: (localPage * 2)
         if (targetChapter != ReadBook.durChapterIndex) {
-            composePdfProgressJob?.cancel()
-            ReadBook.openChapter(
-                index = targetChapter,
-                durChapterPos = position,
-                upContent = false,
-            )
+            schedulePdfChapterCommit {
+                ReadBook.openChapter(
+                    index = targetChapter,
+                    durChapterPos = position,
+                    upContent = false,
+                )
+            }
             pageChanged = true
             return
         }
@@ -3156,6 +3165,20 @@ class ReadBookController(
             delay(300)
             ReadBook.onComposeManualPageCommitted()
             viewModel.startBackupJob()
+        }
+    }
+
+    /**
+     * 延迟到 PDF 滚动停稳后再执行跨章切换。连续滚动跨多章时，后一次页面变化会
+     * cancel 并重建本 job，只保留最后一章；立即切换会在滚动帧里同步清章/重排版，
+     * 导致页面交界处掉帧。
+     */
+    private fun schedulePdfChapterCommit(block: () -> Unit) {
+        composePdfProgressJob?.cancel()
+        composePdfProgressJob = activity.lifecycleScope.launch {
+            delay(PDF_CHAPTER_COMMIT_SETTLE_MS)
+            block()
+            composePdfProgressJob = null
         }
     }
 
