@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import io.legado.app.R
 import io.legado.app.data.entities.Book
+import io.legado.app.feature.reader.core.gesture.ReaderEdgeBrightness
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
 import io.legado.app.feature.reader.core.model.FlingTuning
@@ -155,6 +156,11 @@ fun PdfContinuousReaderSurface(
     onPageBoundary: (ReaderTurnDirection) -> Unit = {},
     onLongPress: (pageIndex: Int, offset: Offset) -> Unit = { _, _ -> },
     onInteraction: () -> Unit = {},
+    edgeBrightnessEnabled: Boolean = true,
+    onBrightnessStart: () -> Int = { 100 },
+    onBrightnessPreview: (Int) -> Unit = {},
+    onBrightnessCommit: (Int) -> Unit = {},
+    onBrightnessCancel: (Int) -> Unit = {},
 ) {
     var viewport by remember { mutableStateOf(Size.Zero) }
     var renderer by remember(book.bookUrl) { mutableStateOf<PdfPageRenderer?>(null) }
@@ -236,6 +242,17 @@ fun PdfContinuousReaderSurface(
     // Declared before the measurement/rendering workers and the host-anchor effect so
     // they can consult whether the reader is currently moving.
     val animationScope = rememberCoroutineScope()
+    val edgeBrightnessDensity = LocalDensity.current
+    val edgeBrightnessWidthPx = with(edgeBrightnessDensity) {
+        ReaderEdgeBrightness.EDGE_WIDTH_DP.dp.toPx()
+    }
+    val edgeBrightnessSlopPx = with(edgeBrightnessDensity) { 20.dp.toPx() }
+    val edgeBrightnessHud = remember { mutableStateOf<Int?>(null) }
+    val latestEdgeBrightnessEnabled = rememberUpdatedState(edgeBrightnessEnabled)
+    val latestBrightnessStart = rememberUpdatedState(onBrightnessStart)
+    val latestBrightnessPreview = rememberUpdatedState(onBrightnessPreview)
+    val latestBrightnessCommit = rememberUpdatedState(onBrightnessCommit)
+    val latestBrightnessCancel = rememberUpdatedState(onBrightnessCancel)
     val motionJob = remember(book.bookUrl) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // Page sizes measured while the user is moving are applied to the column layout only
     // after motion stops, together with a scroll compensation (see applyPending... below).
@@ -1038,10 +1055,20 @@ fun PdfContinuousReaderSurface(
                     if (doubleTapCandidate) lastTapAt = 0L
                     val tracker = VelocityTracker().also { it.addPosition(down.uptimeMillis, down.position) }
                     var totalDrag = 0f
+                    var dragOffset = Offset.Zero
                     var moved = false
                     var multiTouch = false
                     var longPressed = false
                     var active = true
+                    var edgeBrightnessActive = false
+                    var edgeBrightnessStartValue = 0
+                    var edgeBrightnessValue = 0
+                    var edgeBrightnessCancelled = false
+                    val edgeBrightnessCandidate = latestEdgeBrightnessEnabled.value &&
+                        ReaderEdgeBrightness.isOnEdge(
+                            down.position.x, surfaceSize.width, edgeBrightnessWidthPx,
+                        )
+                    var edgeBrightnessPending = edgeBrightnessCandidate
                     val longPressJob = animationScope.launch {
                         delay(LONG_PRESS_TIMEOUT_MS)
                         if (!moved && !longPressed) {
@@ -1061,6 +1088,21 @@ fun PdfContinuousReaderSurface(
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
                             val centroid = event.calculateCentroid()
+                            if (edgeBrightnessActive && event.changes.size > 1) {
+                                // A second finger cancels the brightness swipe; it must never leak
+                                // into PDF pinch/pan or leave the brightness preview uncommitted.
+                                edgeBrightnessActive = false
+                                edgeBrightnessCancelled = true
+                                latestBrightnessCancel(edgeBrightnessStartValue)
+                                edgeBrightnessHud.value = null
+                            }
+                            if (edgeBrightnessCancelled) {
+                                if (allUp) {
+                                    active = false
+                                    userInteracting = false
+                                }
+                                continue
+                            }
                             if (longPressed) {
                                 if (allUp) active = false
                                 continue
@@ -1068,6 +1110,80 @@ fun PdfContinuousReaderSurface(
                             if (event.changes.size > 1) {
                                 multiTouch = true
                                 longPressJob.cancel()
+                            }
+                            val delta = change.positionChange()
+                            // Always track the gesture displacement; the pending/recognition
+                            // checks below and fallback to normal pan both rely on it.
+                            dragOffset += delta
+                            if (edgeBrightnessPending && !edgeBrightnessActive &&
+                                !longPressed && !multiTouch && event.changes.size == 1 &&
+                                ReaderEdgeBrightness.isVerticalSwipe(
+                                    dragOffset.x,
+                                    dragOffset.y,
+                                    edgeBrightnessSlopPx,
+                                )
+                            ) {
+                                edgeBrightnessActive = true
+                                edgeBrightnessPending = false
+                                edgeBrightnessStartValue = latestBrightnessStart()
+                                    .coerceIn(ReaderEdgeBrightness.MIN_BRIGHTNESS, ReaderEdgeBrightness.MAX_BRIGHTNESS)
+                                edgeBrightnessValue = edgeBrightnessStartValue
+                                longPressJob.cancel()
+                                moved = true
+                                motionJob.value?.cancel()
+                                latestBrightnessPreview(edgeBrightnessValue)
+                                edgeBrightnessHud.value = edgeBrightnessValue
+                                change.consume()
+                                continue
+                            }
+                            // While waiting to see whether this edge press is a vertical
+                            // brightness swipe, do not let the same delta pan the PDF first.
+                            if (edgeBrightnessPending && !edgeBrightnessActive &&
+                                !longPressed && !multiTouch && event.changes.size == 1
+                            ) {
+                                if (allUp) {
+                                    // A plain tap on the edge must still reach the tap action:
+                                    // fall through to the regular end-of-gesture handling.
+                                    edgeBrightnessPending = false
+                                } else if (kotlin.math.abs(dragOffset.x) > kotlin.math.abs(dragOffset.y) &&
+                                    kotlin.math.abs(dragOffset.x) >= edgeBrightnessSlopPx
+                                ) {
+                                    // Clearly horizontal: hand the held movement back to normal
+                                    // PDF panning once so the edge does not swallow it.
+                                    edgeBrightnessPending = false
+                                    moved = true
+                                    longPressJob.cancel()
+                                    scroll = PdfContinuousGeometry.clampScroll(
+                                        scroll - if (horizontalPanLocked) {
+                                            Offset(0f, dragOffset.y)
+                                        } else dragOffset,
+                                        latestGestureLayout.value,
+                                        zoom,
+                                        latestGestureBounds.value,
+                                    )
+                                    change.consume()
+                                    continue
+                                } else {
+                                    change.consume()
+                                    continue
+                                }
+                            }
+                            if (edgeBrightnessActive) {
+                                edgeBrightnessValue = ReaderEdgeBrightness.valueForDrag(
+                                    edgeBrightnessStartValue,
+                                    down.position.y,
+                                    change.position.y,
+                                    latestViewport.value.height,
+                                )
+                                latestBrightnessPreview(edgeBrightnessValue)
+                                edgeBrightnessHud.value = edgeBrightnessValue
+                                change.consume()
+                                if (allUp) {
+                                    active = false
+                                    userInteracting = false
+                                    latestBrightnessCommit(edgeBrightnessValue)
+                                }
+                                continue
                             }
                             if (event.changes.size > 1 || zoomChange != 1f) {
                                 if (zoomChange != 1f) multiTouch = true
@@ -1097,7 +1213,6 @@ fun PdfContinuousReaderSurface(
                                     } else changed.second
                                 }
                             } else {
-                                val delta = change.positionChange()
                                 totalDrag += delta.getDistance()
                                 if (totalDrag > TAP_SLOP_PX) {
                                     moved = true
@@ -1269,6 +1384,10 @@ fun PdfContinuousReaderSurface(
         } else if (!failed && baseCache.isEmpty() && previewCache.isEmpty() && detailTile == null) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
+        ReaderEdgeBrightnessHud(
+            value = edgeBrightnessHud,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 96.dp),
+        )
         // PDF-only floating control, centered above the annotation FAB. It is a
         // sibling of the gesture Canvas, so taps on it never become page drags/turns.
         // It follows the FAB upward when the annotation panel opens (the panel is
