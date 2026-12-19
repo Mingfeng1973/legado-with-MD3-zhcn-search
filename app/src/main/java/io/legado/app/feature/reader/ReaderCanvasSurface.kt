@@ -440,17 +440,21 @@ fun ReaderCanvasSurface(
     // Shared with ScrollPageStack: warmed when a crossing publishes a new window so
     // the draw pass does not synchronously build text layout on the UI thread.
     val scrollDrawCache = remember { ScrollPageDrawCache() }
-    val latestVisibleBodyTextPosition by rememberUpdatedState {
-        // 滚动模式要按当前滚动偏移算「屏幕上第一行」；翻页模式整页就是可见内容，
-        // 取当前页第一条正文。两条都必须给值，否则点朗读只能退回按 durChapterPos 反查页码。
-        if (transitionMode == ReaderTransitionMode.SCROLL) {
-            ReaderVisibleTextPositionPolicy.firstVisibleBodyText(currentPageWindow(), scrollOffset)
-        } else {
-            ReaderVisibleTextPositionPolicy.firstBodyTextOfCurrentPage(currentPageWindow())
-        }
-    }
+    // 朗读定位 provider 必须延迟求值：这里若用 `rememberUpdatedState { ... scrollOffset }`
+    // 包裹，lambda 会在每次组合时重新执行并读到 scrollOffset 这个快照状态，于是拖动/fling
+    // 每一帧都会让整个画布重组，并重做一次可见文本扫描（与 436 行「零重组」的意图相悖，
+    // 是轻微卡感的来源）。改成只在朗读真正调用 provider 时才按当时滚动偏移计算。
+    val latestTransitionMode by rememberUpdatedState(transitionMode)
     DisposableEffect(onVisibleBodyTextPositionProvider) {
-        onVisibleBodyTextPositionProvider { latestVisibleBodyTextPosition() }
+        onVisibleBodyTextPositionProvider {
+            // 滚动模式要按当前滚动偏移算「屏幕上第一行」；翻页模式整页就是可见内容，
+            // 取当前页第一条正文。两条都必须给值，否则点朗读只能退回按 durChapterPos 反查页码。
+            if (latestTransitionMode == ReaderTransitionMode.SCROLL) {
+                ReaderVisibleTextPositionPolicy.firstVisibleBodyText(currentPageWindow(), scrollOffset)
+            } else {
+                ReaderVisibleTextPositionPolicy.firstBodyTextOfCurrentPage(currentPageWindow())
+            }
+        }
         onDispose { onVisibleBodyTextPositionProvider(null) }
     }
     // 滚动跨页折算标志：applyScrollResult 完成一次同步换窗后置位，由 current.id
