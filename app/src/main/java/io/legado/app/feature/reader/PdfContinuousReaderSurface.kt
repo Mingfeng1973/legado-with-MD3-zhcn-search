@@ -80,6 +80,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -948,32 +949,36 @@ fun PdfContinuousReaderSurface(
         detailTile = ContinuousPdfTile(bitmap, center, region, safeBounds.width)
     }
 
-    // derivedStateOf keeps scroll/zoom changes out of composition: only a visible page
-    // change recomposes and notifies the host, so dragging stays entirely in draw/input.
-    val currentPage by remember(layout, safeBounds) {
-        derivedStateOf { PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds) }
-    }
-    LaunchedEffect(currentPage) {
-        val page = currentPage ?: return@LaunchedEffect
-        if (!hasHostPage || !anchorReady || page == lastReportedCenter) return@LaunchedEffect
-        // Coalesce fast fling page crossings into the page where the viewport settles;
-        // a changed center cancels this effect and starts the poll for the new page.
-        delay(120)
-        lastReportedCenter = page
-        val nowMs = android.os.SystemClock.uptimeMillis()
-        recentlyReported[page] = nowMs
-        if (recentlyReported.size > 64) {
-            val cutoff = nowMs - HOST_ANCHOR_SETTLE_MS * 4
-            val iterator = recentlyReported.entries.iterator()
-            while (iterator.hasNext()) {
-                if (iterator.next().value < cutoff) iterator.remove()
+    // 观察"阅读线下的当前页"必须在副作用里做，绝不能写成
+    // `val currentPage by derivedStateOf { ... }` + `LaunchedEffect(currentPage)`：
+    // 后者把 currentPage 当作组合 key 读取，页面交界每经过一次阅读线（0.25 高度）
+    // 就会让整个画布重组一次，恰好落在滚动帧里，就是"交界处卡一下"。
+    // snapshotFlow 在组合外观察，只把真正的页变化交给这个 effect，不触发重组。
+    LaunchedEffect(layout, safeBounds) {
+        snapshotFlow { PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds) }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { page ->
+                if (!hasHostPage || !anchorReady || page == lastReportedCenter) return@collect
+                // Coalesce fast fling page crossings into the page where the viewport settles;
+                // a changed page cancels this collect body and starts the poll for the new page.
+                delay(120)
+                lastReportedCenter = page
+                val nowMs = android.os.SystemClock.uptimeMillis()
+                recentlyReported[page] = nowMs
+                if (recentlyReported.size > 64) {
+                    val cutoff = nowMs - HOST_ANCHOR_SETTLE_MS * 4
+                    val iterator = recentlyReported.entries.iterator()
+                    while (iterator.hasNext()) {
+                        if (iterator.next().value < cutoff) iterator.remove()
+                    }
+                    while (recentlyReported.size > 64) {
+                        val oldest = recentlyReported.minByOrNull { it.value }?.key ?: break
+                        recentlyReported.remove(oldest)
+                    }
+                }
+                latestOnPageChanged(page)
             }
-            while (recentlyReported.size > 64) {
-                val oldest = recentlyReported.minByOrNull { it.value }?.key ?: break
-                recentlyReported.remove(oldest)
-            }
-        }
-        latestOnPageChanged(page)
     }
 
     // Test panel controls both decay family and its friction. Rebuild the spec when
