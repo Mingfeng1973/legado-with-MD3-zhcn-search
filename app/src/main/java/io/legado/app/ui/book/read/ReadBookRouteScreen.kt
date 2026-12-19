@@ -6,6 +6,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -130,6 +131,9 @@ interface ReadBookRouteHost {
 
     fun previewBrightness(value: Int)
 
+    /** 当前窗口实际亮度（1..100）；跟随系统时读取系统亮度，用于边缘手势的起始值。 */
+    fun currentBrightness(): Int
+
     fun upSystemUiVisibility()
 
     fun upSystemUiVisibility(
@@ -210,6 +214,40 @@ fun ReadBookRouteScreen(
         paddingDisplayCutouts = readPreferences.paddingDisplayCutouts,
         inMultiWindow = controller.isInMultiWindowModeCompat,
     )
+    val edgeGestureView = LocalView.current
+    // System back gestures can steal a swipe that starts at the very edge. While the
+    // brightness gesture is enabled, exclude only a narrow vertical strip on both sides
+    // from system gestures; everywhere else back/predictive back behaves as before.
+    val edgeBrightnessAvailable = readPreferences.edgeBrightnessGesture && !state.menuVisible
+    DisposableEffect(edgeGestureView, edgeBrightnessAvailable) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            onDispose { }
+        } else {
+            // Use the view's current width/height through a layout listener so rotation updates it.
+            fun applyStrips() {
+                val view = edgeGestureView
+                if (!edgeBrightnessAvailable) {
+                    view.systemGestureExclusionRects = emptyList()
+                    return
+                }
+                val width = view.width
+                val height = view.height
+                if (width <= 0 || height <= 0) return
+                val strip = (20 * density).toInt().coerceIn(1, width / 2)
+                view.systemGestureExclusionRects = listOf(
+                    Rect(0, 0, strip, height),
+                    Rect(width - strip, 0, width, height),
+                )
+            }
+            applyStrips()
+            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyStrips() }
+            edgeGestureView.addOnLayoutChangeListener(listener)
+            onDispose {
+                edgeGestureView.removeOnLayoutChangeListener(listener)
+                edgeGestureView.systemGestureExclusionRects = emptyList()
+            }
+        }
+    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUiConfiguration = LocalAppUiConfiguration.current
@@ -246,6 +284,37 @@ fun ReadBookRouteScreen(
     // Hoisted so the PDF-only horizontal lock button can follow the annotation FAB
     // when the annotation panel opens (and cannot be covered by the panel).
     var annotationPanelExpanded by remember { mutableStateOf(false) }
+    // Captured before the first edge brightness change so a cancelled swipe can restore it
+    // even if recomposition happens while the finger is down.
+    var edgeBrightnessOriginal by remember { mutableStateOf<Int?>(null) }
+    val beginEdgeBrightness: () -> Int = {
+        val current = host.currentBrightness()
+        if (edgeBrightnessOriginal == null) edgeBrightnessOriginal = current
+        current
+    }
+    val cancelEdgeBrightness: (Int) -> Unit = { original ->
+        host.previewBrightness(edgeBrightnessOriginal ?: original)
+        edgeBrightnessOriginal = null
+    }
+    val commitEdgeBrightness: (Int) -> Unit = { brightness ->
+        edgeBrightnessOriginal = null
+        // Set first so ToggleBrightnessAuto(false) emits the new value, not the old saved
+        // brightness. Effects are consumed in emission order, so this also keeps the final
+        // window brightness on the gesture's value.
+        viewModel.onIntent(ReadBookIntent.SetBrightness(brightness))
+        if (readPreferences.brightnessAuto) {
+            viewModel.onIntent(ReadBookIntent.ToggleBrightnessAuto(false))
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            // The reader can leave while a preview is still active; never leak the
+            // temporary window brightness into the next screen.
+            edgeBrightnessOriginal?.let { host.previewBrightness(it) }
+            edgeBrightnessOriginal = null
+        }
+    }
 
     val performExit: () -> Boolean = {
         if (isDismissed) {
@@ -778,6 +847,11 @@ fun ReadBookRouteScreen(
                             }
                         },
                         onInteraction = controller::screenOffTimerStart,
+                        edgeBrightnessEnabled = edgeBrightnessAvailable,
+                        onBrightnessStart = beginEdgeBrightness,
+                        onBrightnessPreview = host::previewBrightness,
+                        onBrightnessCommit = commitEdgeBrightness,
+                        onBrightnessCancel = cancelEdgeBrightness,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("reader_content")
@@ -855,6 +929,11 @@ fun ReadBookRouteScreen(
                 ),
                 onTapAction = controller::onComposeTapAction,
                 onReaderInteraction = controller::screenOffTimerStart,
+                edgeBrightnessEnabled = edgeBrightnessAvailable,
+                onBrightnessStart = beginEdgeBrightness,
+                onBrightnessPreview = host::previewBrightness,
+                onBrightnessCommit = commitEdgeBrightness,
+                onBrightnessCancel = cancelEdgeBrightness,
                 configuredTouchSlopPx = readPreferences.pageTouchSlop,
                 noAnimationScrollPage = readPreferences.noAnimScrollPage,
                 externalPageTurns = controller.composePageTurns,
