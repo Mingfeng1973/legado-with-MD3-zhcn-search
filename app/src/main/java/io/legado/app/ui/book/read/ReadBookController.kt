@@ -124,6 +124,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 
 /**
@@ -402,6 +403,19 @@ class ReadBookController(
             attributes.screenBrightness = targetBrightness
             activity.window.attributes = attributes
         }
+    }
+
+    override fun currentBrightness(): Int {
+        val windowBrightness = activity.window.attributes.screenBrightness
+        if (windowBrightness in 0f..1f) {
+            return (windowBrightness * 100f).roundToInt().coerceIn(1, 100)
+        }
+        // Auto brightness has no window override yet; start the edge swipe at the system
+        // brightness instead of jumping to the saved manual value.
+        val system = android.provider.Settings.System.getInt(
+            activity.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128,
+        )
+        return (system * 100f / 255f).roundToInt().coerceIn(1, 100)
     }
 
     // Callbacks to Activity for operations that require Activity-level state
