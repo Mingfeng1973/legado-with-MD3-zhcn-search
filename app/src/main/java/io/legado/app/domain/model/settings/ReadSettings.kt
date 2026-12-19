@@ -21,6 +21,8 @@ data class ReadSettings(
     val brightnessVwPos: String = "1",
     val readBrightness: Int = 100,
     val brightnessAuto: Boolean = true,
+    /** 单指在屏幕左右边缘上下滑动调节阅读亮度。 */
+    val edgeBrightnessGesture: Boolean = true,
     val useUnderline: Boolean = false,
     val readSliderMode: String = "0",
     val doubleHorizontalPage: String = "0",
