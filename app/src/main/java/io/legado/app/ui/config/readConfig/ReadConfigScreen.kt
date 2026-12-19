@@ -251,6 +251,16 @@ fun ReadConfigScreen(
                         )
                     }
 
+                    Setting(ReadSetting.EdgeBrightnessGesture) {
+                        SwitchSettingItem(
+                            title = stringResource(ReadSetting.EdgeBrightnessGesture.titleRes),
+                            description = stringResource(R.string.edge_brightness_gesture_summary),
+                            checked = settings.edgeBrightnessGesture,
+                            onCheckedChange = {
+                                onIntent(ReadConfigIntent.EdgeBrightnessGestureChanged(it))
+                            }
+                        )
+                    }
                     Setting(ReadSetting.BrightnessMode) {
                         DropdownListSettingItem(
                             title = stringResource(ReadSetting.BrightnessMode.titleRes),
