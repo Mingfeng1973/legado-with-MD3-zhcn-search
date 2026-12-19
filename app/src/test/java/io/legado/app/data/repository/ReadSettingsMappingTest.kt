@@ -34,11 +34,11 @@ class ReadSettingsMappingTest {
     }
 
     @Test
-    fun `gateway 持久化映射覆盖 ReadSettings 全部 127 个字段`() {
+    fun `gateway 持久化映射覆盖 ReadSettings 全部 128 个字段`() {
         val actualKeys = ReadSettings().toGatewayPrefMap().keys
         val expectedKeys = ReadSettings().expectedGatewayPrefMap().keys
 
-        assertEquals(128, actualKeys.size)
+        assertEquals(129, actualKeys.size)
         assertEquals(expectedKeys, actualKeys)
     }
 
@@ -138,6 +138,7 @@ private fun readSettingsMappingSamples(): List<ReadSettings> {
         readMenuFloatingIconLiquidGlass = true,
         showBrightnessView = "brightness-view",
         brightnessVwPos = "brightness-pos",
+        edgeBrightnessGesture = false,
         readBrightness = 73,
         readSliderMode = "slider-mode",
         doubleHorizontalPage = "double-page",
@@ -279,6 +280,7 @@ private fun ReadSettings.expectedGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.readBrightnessControlPosition to brightnessVwPos,
     PreferKey.brightness to readBrightness,
     PreferKey.brightnessAuto to brightnessAuto,
+    PreferKey.edgeBrightnessGesture to edgeBrightnessGesture,
     PreferKey.useUnderline to useUnderline,
     PreferKey.readSliderMode to readSliderMode,
     PreferKey.doublePageHorizontal to doubleHorizontalPage,
