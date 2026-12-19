@@ -109,6 +109,7 @@ import io.legado.app.feature.reader.core.transition.ReaderParallaxPolicy
 import io.legado.app.feature.reader.core.accessibility.ReaderAccessibilityPolicy
 import io.legado.app.feature.reader.core.gesture.PullBookmarkDefaults
 import io.legado.app.feature.reader.core.gesture.PullBookmarkGesture
+import io.legado.app.feature.reader.core.gesture.ReaderEdgeBrightness
 import io.legado.app.feature.reader.core.gesture.ReaderGestureSettingsPolicy
 import io.legado.app.feature.reader.core.gesture.ReaderMainAxisPolicy
 import io.legado.app.feature.reader.core.gesture.ReaderPageViewportLayout
@@ -267,6 +268,11 @@ fun ReaderCanvasSurface(
     /** 宿主要求建立选区（全文搜索命中）：旧 View 的命中就是一次真选区，带手柄与菜单。 */
     externalSelections: Flow<ReaderSelection>,
     onVisibleBodyTextPositionProvider: ((() -> ReaderVisibleTextPosition?)?) -> Unit,
+    edgeBrightnessEnabled: Boolean = true,
+    onBrightnessStart: () -> Int = { 100 },
+    onBrightnessPreview: (Int) -> Unit = {},
+    onBrightnessCommit: (Int) -> Unit = {},
+    onBrightnessCancel: (Int) -> Unit = {},
 ) {
     // 所有翻页同步换窗：宿主回调直接返回新窗口，先写入 pending 供绘制与
     // 手势立即使用；宿主 StateFlow 回声（同一实例）或外部窗口变化会将其清除。
@@ -291,6 +297,12 @@ fun ReaderCanvasSurface(
     val iosCurl = remember { IosCurlTurn() }
     var googleCurlReady by remember { mutableStateOf(false) }
     val curlDensity = LocalDensity.current.density
+    val edgeBrightnessDensity = LocalDensity.current
+    val edgeBrightnessWidthPx = with(edgeBrightnessDensity) {
+        ReaderEdgeBrightness.EDGE_WIDTH_DP.dp.toPx()
+    }
+    val edgeBrightnessSlopPx = with(edgeBrightnessDensity) { 20.dp.toPx() }
+    val edgeBrightnessHud = remember { mutableStateOf<Int?>(null) }
     val hapticFeedback = LocalHapticFeedback.current
     // Test panel selects the decay family and its friction; the chosen spec is
     // used by scroll drag releases immediately (rebuild only when tuning changes).
@@ -379,6 +391,11 @@ fun ReaderCanvasSurface(
     val latestSwipeToBookmarkEnabled by rememberUpdatedState(swipeToBookmarkEnabled)
     val latestHasBookmark by rememberUpdatedState(hasBookmarkOnCurrentPage)
     val latestToggleBookmark by rememberUpdatedState(onToggleBookmark)
+    val latestEdgeBrightnessEnabled by rememberUpdatedState(edgeBrightnessEnabled)
+    val latestBrightnessStart by rememberUpdatedState(onBrightnessStart)
+    val latestBrightnessPreview by rememberUpdatedState(onBrightnessPreview)
+    val latestBrightnessCommit by rememberUpdatedState(onBrightnessCommit)
+    val latestBrightnessCancel by rememberUpdatedState(onBrightnessCancel)
     DisposableEffect(transitionMode) {
         onDispose {
             iosCurl.reset()
@@ -1169,6 +1186,22 @@ fun ReaderCanvasSurface(
                 var handleGrabOffset = Offset.Zero
                 var handleHasMoved = false
                 var suppressTap = false
+                // Screen-edge vertical swipe: only enter after it clears the vertical slop so
+                // simple edge taps still use the configured tap zones and long-press selection.
+                var edgeBrightnessActive = false
+                var edgeBrightnessStartValue = 0
+                var edgeBrightnessValue = 0
+                var edgeBrightnessCancelled = false
+                val edgeBrightnessCandidate = latestEdgeBrightnessEnabled &&
+                    textSelection == null &&
+                    !grabbingStart && !grabbingEnd &&
+                    ReaderEdgeBrightness.isOnEdge(
+                        down.position.x, size.width.toFloat(), edgeBrightnessWidthPx,
+                    )
+                // Hold the edge press until it either clears the vertical slop or turns into
+                // a horizontal page turn. This prevents an early scroll delta from scrolling
+                // the page before the brightness gesture is recognized.
+                var edgeBrightnessPending = edgeBrightnessCandidate
                 var pointerPosition = down.position
                 val downWindow = turnedWindow ?: currentPageWindow()
                 val downSelectionLayout = pageViewportLayout(downWindow)
@@ -1286,6 +1319,72 @@ fun ReaderCanvasSurface(
                         }
                         val moveDelta = change.positionChange()
                         total += moveDelta
+                        // At most one processed gesture at a time. A second finger cancels the
+                        // brightness swipe instead of letting it leak into pinch/page gestures.
+                        if (edgeBrightnessActive && event.changes.size > 1) {
+                            edgeBrightnessActive = false
+                            edgeBrightnessCancelled = true
+                            latestBrightnessCancel(edgeBrightnessStartValue)
+                            edgeBrightnessHud.value = null
+                        }
+                        if (!edgeBrightnessActive && edgeBrightnessCancelled) {
+                            if (!change.pressed) released = true
+                            change.consume()
+                            continue
+                        }
+                        if (edgeBrightnessCandidate && !edgeBrightnessActive &&
+                            !longPressed && !grabbingStart && !grabbingEnd &&
+                            event.changes.size == 1 && !movedPastSlop &&
+                            ReaderEdgeBrightness.isVerticalSwipe(
+                                total.x, total.y, edgeBrightnessSlopPx,
+                            )
+                        ) {
+                            edgeBrightnessActive = true
+                            edgeBrightnessPending = false
+                            edgeBrightnessStartValue = latestBrightnessStart()
+                                .coerceIn(ReaderEdgeBrightness.MIN_BRIGHTNESS, ReaderEdgeBrightness.MAX_BRIGHTNESS)
+                            edgeBrightnessValue = edgeBrightnessStartValue
+                            longPressJob.cancel()
+                            movedPastSlop = true
+                            suppressTap = true
+                            pageMotionJob?.cancel()
+                            scrollMotionActive = false
+                            displayOffset = 0f
+                            applyTransition(ReaderPageTransition())
+                            latestBrightnessPreview(edgeBrightnessValue)
+                            edgeBrightnessHud.value = edgeBrightnessValue
+                        }
+                        if (edgeBrightnessActive) {
+                            edgeBrightnessValue = ReaderEdgeBrightness.valueForDrag(
+                                edgeBrightnessStartValue,
+                                down.position.y,
+                                change.position.y,
+                                size.height.toFloat(),
+                            )
+                            latestBrightnessPreview(edgeBrightnessValue)
+                            edgeBrightnessHud.value = edgeBrightnessValue
+                            // Consume so page turning, scrolling, selection or a menu tap cannot
+                            // also act on the same touch.
+                            change.consume()
+                            if (!change.pressed) released = true
+                            continue
+                        }
+                        if (edgeBrightnessPending && !longPressed && !grabbingStart && !grabbingEnd &&
+                            event.changes.size == 1
+                        ) {
+                            if (abs(total.x) > abs(total.y) && abs(total.x) >= edgeBrightnessSlopPx) {
+                                // Clearly horizontal: yield to the normal page-turn path.
+                                edgeBrightnessPending = false
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            } else {
+                                // Stay undecided until the vertical brightness threshold is met,
+                                // so no scroll/page motion sneaks in before recognition.
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                if (!change.pressed) released = true
+                                continue
+                            }
+                        }
                         // Match HorizontalPageDelegate's final non-zero movement direction.
                         if (moveDelta.x != 0f) {
                             lastHorizontalDelta = moveDelta.x
@@ -1558,6 +1657,19 @@ fun ReaderCanvasSurface(
                             applyTransition(ReaderPageTransition())
                         }
                     }
+                }
+                if (edgeBrightnessActive) {
+                    if (released && !edgeBrightnessCancelled) {
+                        latestBrightnessCommit(edgeBrightnessValue)
+                    } else if (!edgeBrightnessCancelled) {
+                        latestBrightnessCancel(edgeBrightnessStartValue)
+                    }
+                    edgeBrightnessHud.value = edgeBrightnessValue
+                    return@awaitEachGesture
+                }
+                if (edgeBrightnessCancelled) {
+                    edgeBrightnessHud.value = null
+                    return@awaitEachGesture
                 }
                 if (released) latestReaderInteraction()
                 if (longPressed || grabbingStart || grabbingEnd) {
@@ -2078,6 +2190,10 @@ fun ReaderCanvasSurface(
                 }
             }
         }
+        ReaderEdgeBrightnessHud(
+            value = edgeBrightnessHud,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 96.dp),
+        )
         AnimatedVisibility(
             visible = bookmarkArmed,
             modifier = Modifier
