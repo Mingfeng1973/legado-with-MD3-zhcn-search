@@ -1093,7 +1093,7 @@ fun PdfContinuousReaderSurface(
                                 // into PDF pinch/pan or leave the brightness preview uncommitted.
                                 edgeBrightnessActive = false
                                 edgeBrightnessCancelled = true
-                                latestBrightnessCancel(edgeBrightnessStartValue)
+                                latestBrightnessCancel.value(edgeBrightnessStartValue)
                                 edgeBrightnessHud.value = null
                             }
                             if (edgeBrightnessCancelled) {
@@ -1125,13 +1125,13 @@ fun PdfContinuousReaderSurface(
                             ) {
                                 edgeBrightnessActive = true
                                 edgeBrightnessPending = false
-                                edgeBrightnessStartValue = latestBrightnessStart()
+                                edgeBrightnessStartValue = latestBrightnessStart.value()
                                     .coerceIn(ReaderEdgeBrightness.MIN_BRIGHTNESS, ReaderEdgeBrightness.MAX_BRIGHTNESS)
                                 edgeBrightnessValue = edgeBrightnessStartValue
                                 longPressJob.cancel()
                                 moved = true
                                 motionJob.value?.cancel()
-                                latestBrightnessPreview(edgeBrightnessValue)
+                                latestBrightnessPreview.value(edgeBrightnessValue)
                                 edgeBrightnessHud.value = edgeBrightnessValue
                                 change.consume()
                                 continue
@@ -1175,13 +1175,13 @@ fun PdfContinuousReaderSurface(
                                     change.position.y,
                                     latestViewport.value.height,
                                 )
-                                latestBrightnessPreview(edgeBrightnessValue)
+                                latestBrightnessPreview.value(edgeBrightnessValue)
                                 edgeBrightnessHud.value = edgeBrightnessValue
                                 change.consume()
                                 if (allUp) {
                                     active = false
                                     userInteracting = false
-                                    latestBrightnessCommit(edgeBrightnessValue)
+                                    latestBrightnessCommit.value(edgeBrightnessValue)
                                 }
                                 continue
                             }
