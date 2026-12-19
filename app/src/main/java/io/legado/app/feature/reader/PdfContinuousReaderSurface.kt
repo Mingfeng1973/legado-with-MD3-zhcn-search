@@ -996,6 +996,8 @@ fun PdfContinuousReaderSurface(
     val decay = if (tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL) {
         exponentialSpec
     } else splineSpec
+    // 手势协程常驻，衰减曲线变化后要实时读取最新 spec 才能立即生效。
+    val latestDecay by rememberUpdatedState(decay)
     var pendingTap by remember { mutableStateOf<Pair<Offset, Long>?>(null) }
     var lastTapAt by remember { mutableStateOf(0L) }
 
@@ -1285,7 +1287,7 @@ fun PdfContinuousReaderSurface(
                                             motionJob.value = animationScope.launch {
                                                 try {
                                                     var lastValue = 0f
-                                                    Animatable(0f).animateDecay(speed, decay) {
+                                                    Animatable(0f).animateDecay(speed, latestDecay) {
                                                         val travelled = value - lastValue
                                                         lastValue = value
                                                         if (unit.y != 0f) {
