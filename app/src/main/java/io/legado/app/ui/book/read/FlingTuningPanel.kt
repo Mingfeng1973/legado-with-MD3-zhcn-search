@@ -67,18 +67,18 @@ fun FlingTuningPanel() {
                     .align(Alignment.TopEnd)
                     .padding(top = 72.dp, end = 10.dp)
                     .width(286.dp)
-                    .background(Color(0xEE1F1F1F), RoundedCornerShape(12.dp))
+                    .background(Color(0xF4FFF8E8), RoundedCornerShape(12.dp))
                     .padding(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AppText("滑动参数（测试）", color = Color.White, fontSize = 14.sp)
+                    AppText("滑动参数（测试）", color = Color(0xFF2A2A2A), fontSize = 14.sp)
                     Box(Modifier.weight(1f))
                     AppText(
                         "关闭",
-                        color = Color(0xFF9AD7FF),
+                        color = Color(0xFF2F6FA3),
                         modifier = Modifier.clickable { expanded = false }.padding(6.dp),
                     )
                 }
@@ -114,7 +114,7 @@ fun FlingTuningPanel() {
                     Box(Modifier.weight(1f))
                     AppText(
                         if (decayDraft == FlingTuning.DECAY_EXPONENTIAL) "指数（可调摩擦）" else "系统",
-                        color = Color(0xFF9AD7FF),
+                        color = Color(0xFF2F6FA3),
                         fontSize = 12.sp,
                         modifier = Modifier
                             .clickable {
@@ -149,7 +149,7 @@ fun FlingTuningPanel() {
                 }
                 AppText(
                     "恢复默认",
-                    color = Color(0xFFFFC66D),
+                    color = Color(0xFF9A6120),
                     modifier = Modifier
                         .clickable {
                             FlingTuning.resetDefaults()
@@ -167,7 +167,7 @@ fun FlingTuningPanel() {
         Box(
             modifier = Modifier
                 .offset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
-                .background(Color(0xDD2C2C2C), RoundedCornerShape(50))
+                .background(Color(0xF0FFF8E8), RoundedCornerShape(50))
                 .clickable { expanded = !expanded }
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -192,7 +192,7 @@ fun FlingTuningPanel() {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            AppText("调", color = Color.White, fontSize = 14.sp)
+            AppText("调", color = Color(0xFF2A2A2A), fontSize = 14.sp)
         }
     }
 }
@@ -208,9 +208,9 @@ private fun ParameterSlider(
 ) {
     Column(Modifier.padding(top = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AppText(label, color = Color.White, fontSize = 12.sp)
+            AppText(label, color = Color(0xFF2A2A2A), fontSize = 12.sp)
             Box(Modifier.weight(1f))
-            AppText(display, color = Color(0xFFD9D9D9), fontSize = 12.sp)
+            AppText(display, color = Color(0xFF3B3B3B), fontSize = 12.sp)
         }
         AppSlider(
             value = value,
