@@ -352,11 +352,18 @@ private fun AnnotationPanel(
                 color = panelContent,
             )
         } else {
-            // 章节标题居中显示
+            // 章节标题居中显示：字号跟随注释正文（+2）并加粗，按屏幕密度固定换算，
+            // 不随系统/界面字体缩放，避免和注释正文字号设置脱节。
             if (chapterTitle.isNotBlank()) {
+                val titleDensity = androidx.compose.ui.platform.LocalDensity.current
+                val titleSize = with(titleDensity) { (fontSize + 2).dp.toSp() }
                 Text(
                     text = chapterTitle,
-                    style = LegadoTheme.typography.titleSmall,
+                    style = LegadoTheme.typography.titleSmall.copy(
+                        fontSize = titleSize,
+                        lineHeight = titleSize * 1.3f,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    ),
                     color = panelContent,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
