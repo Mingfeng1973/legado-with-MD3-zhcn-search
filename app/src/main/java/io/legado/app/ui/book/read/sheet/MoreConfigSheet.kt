@@ -81,6 +81,9 @@ fun MoreConfigSheet(
                 onUseZhLayoutChange = {
                     onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.UseZhLayout(it)))
                 },
+                onEdgeBrightnessGestureChange = {
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.EdgeBrightnessGesture(it)))
+                },
                 onOpenEyeProtectionConfig = {
                     onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.EyeProtection))
                 }
@@ -201,6 +204,7 @@ private fun ScreenSettings(
     onReadBodyToLhChange: (Boolean) -> Unit,
     onAdaptSpecialStyleChange: (Boolean) -> Unit,
     onUseZhLayoutChange: (Boolean) -> Unit,
+    onEdgeBrightnessGestureChange: (Boolean) -> Unit,
     onOpenEyeProtectionConfig:() -> Unit,
 ) {
     val screenDirectionEntries = stringArrayResource(R.array.screen_direction_title)
@@ -251,6 +255,12 @@ private fun ScreenSettings(
         title = stringResource(R.string.use_zh_layout),
         checked = preferences.useZhLayout,
         onCheckedChange = onUseZhLayoutChange,
+    )
+    TinySwitchSettingItem(
+        title = stringResource(R.string.edge_brightness_gesture),
+        description = stringResource(R.string.edge_brightness_gesture_summary),
+        checked = preferences.edgeBrightnessGesture,
+        onCheckedChange = onEdgeBrightnessGestureChange,
     )
     TinyClickableSettingItem(
         title = stringResource(R.string.eye_protection),
