@@ -206,6 +206,7 @@ object BackupConfig {
         PreferKey.autoReadSpeed,
         PreferKey.readBrightnessMode,
         PreferKey.readBrightnessControlPosition,
+        PreferKey.edgeBrightnessGesture,
         PreferKey.clickActionTL,
         PreferKey.clickActionTC,
         PreferKey.clickActionTR,
