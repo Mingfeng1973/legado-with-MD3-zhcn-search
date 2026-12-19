@@ -6,7 +6,6 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
-import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -214,40 +213,7 @@ fun ReadBookRouteScreen(
         paddingDisplayCutouts = readPreferences.paddingDisplayCutouts,
         inMultiWindow = controller.isInMultiWindowModeCompat,
     )
-    val edgeGestureView = LocalView.current
-    // System back gestures can steal a swipe that starts at the very edge. While the
-    // brightness gesture is enabled, exclude only a narrow vertical strip on both sides
-    // from system gestures; everywhere else back/predictive back behaves as before.
     val edgeBrightnessAvailable = readPreferences.edgeBrightnessGesture && !state.menuVisible
-    DisposableEffect(edgeGestureView, edgeBrightnessAvailable) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            onDispose { }
-        } else {
-            // Use the view's current width/height through a layout listener so rotation updates it.
-            fun applyStrips() {
-                val view = edgeGestureView
-                if (!edgeBrightnessAvailable) {
-                    view.systemGestureExclusionRects = emptyList()
-                    return
-                }
-                val width = view.width
-                val height = view.height
-                if (width <= 0 || height <= 0) return
-                val strip = (20 * density).toInt().coerceIn(1, width / 2)
-                view.systemGestureExclusionRects = listOf(
-                    Rect(0, 0, strip, height),
-                    Rect(width - strip, 0, width, height),
-                )
-            }
-            applyStrips()
-            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyStrips() }
-            edgeGestureView.addOnLayoutChangeListener(listener)
-            onDispose {
-                edgeGestureView.removeOnLayoutChangeListener(listener)
-                edgeGestureView.systemGestureExclusionRects = emptyList()
-            }
-        }
-    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUiConfiguration = LocalAppUiConfiguration.current
