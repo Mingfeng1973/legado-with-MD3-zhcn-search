@@ -421,6 +421,8 @@ object PreferKey {
     const val annotationFabColorNight = "annotationFabColorNight"
     const val annotationPanelColor = "annotationPanelColor"
     const val annotationPanelColorNight = "annotationPanelColorNight"
+    const val annotationTextColor = "annotationTextColor"
+    const val annotationTextColorNight = "annotationTextColorNight"
     const val annotationFontSize = "annotationFontSize"
     const val selectionMagnifierZoom = "selectionMagnifierZoom"
     const val annotationFontWeight = "annotationFontWeight"
