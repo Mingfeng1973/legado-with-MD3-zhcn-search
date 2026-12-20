@@ -22,6 +22,8 @@ data class OpdsFeed(
     val entries: List<OpdsEntry>,
     /** 服务器提供的搜索模板，含 {searchTerms} 占位符。 */
     val searchTemplate: String?,
+    /** 下一页 feed 地址（rel="next"），为空表示没有更多。 */
+    val nextPageUrl: String? = null,
 )
 
 /**
@@ -51,6 +53,7 @@ object OpdsParser {
 
         var feedTitle = ""
         var searchTemplate: String? = null
+        var nextPageUrl: String? = null
         val entries = mutableListOf<OpdsEntry>()
 
         var currentTitle = ""
@@ -83,6 +86,7 @@ object OpdsParser {
                         when {
                             rel == REL_SEARCH && searchTemplate == null &&
                                 href.contains("{searchTerms}") -> searchTemplate = resolve(href)
+                            rel == "next" && !inEntry -> nextPageUrl = resolve(href)
                             !inEntry -> Unit
                             rel.startsWith(REL_ACQUISITION) || type.contains("epub", true) ||
                                 type.contains("pdf", true) || type.contains("mobi", true) ||
@@ -146,6 +150,7 @@ object OpdsParser {
             title = feedTitle,
             entries = entries,
             searchTemplate = searchTemplate,
+            nextPageUrl = nextPageUrl,
         )
     }
 
