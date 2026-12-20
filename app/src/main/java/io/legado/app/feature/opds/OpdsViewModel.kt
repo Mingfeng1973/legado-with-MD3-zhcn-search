@@ -6,12 +6,14 @@ import io.legado.app.feature.opds.model.OpdsEntry
 import io.legado.app.feature.opds.model.OpdsFeed
 import io.legado.app.feature.opds.model.OpdsRepository
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class OpdsViewModel : ViewModel() {
 
@@ -130,7 +132,9 @@ class OpdsViewModel : ViewModel() {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val url = OpdsRepository.buildSearchUrl(template, key)
+            val url = withContext(Dispatchers.IO) {
+                OpdsRepository.buildSearchUrl(template, key)
+            }
             runCatching { OpdsRepository.loadFeed(url) }
                 .onSuccess { feed ->
                     applyFeed(feed, isSearch = true)
