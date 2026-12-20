@@ -33,6 +33,7 @@ class OpdsViewModel(
     /** 每个元素是当前目录的 URL 与显示名。 */
     private val stack = mutableListOf<Pair<String, String>>()
     private var searchTemplate: String? = null
+    private var nextPageUrl: String? = null
     private var searchJob: Job? = null
 
     fun onIntent(intent: OpdsIntent) {
@@ -42,6 +43,7 @@ class OpdsViewModel(
             OpdsIntent.NavigateBack -> navigateBack()
             is OpdsIntent.NavigateToLevel -> navigateToLevel(intent.level)
             is OpdsIntent.OpenEntry -> openEntry(intent.entry)
+            OpdsIntent.LoadNextPage -> loadNextPage()
             is OpdsIntent.ToggleSearch -> toggleSearch(intent.enabled)
             is OpdsIntent.SetSearchKey -> _uiState.update { it.copy(searchKey = intent.key) }
             is OpdsIntent.SubmitSearch -> submitSearch(intent.key)
@@ -192,7 +194,8 @@ class OpdsViewModel(
     private fun loadCurrent() {
         val url = stack.lastOrNull()?.first ?: return
         searchJob?.cancel()
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        nextPageUrl = null
+        _uiState.update { it.copy(isLoading = true, nextPageUrl = null, errorMessage = null) }
         viewModelScope.launch {
             runCatching { OpdsRepository.loadFeed(url) }
                 .onSuccess { feed -> applyFeed(feed, isSearch = false) }
@@ -206,6 +209,7 @@ class OpdsViewModel(
 
     private fun applyFeed(feed: OpdsFeed, isSearch: Boolean) {
         if (feed.searchTemplate != null) searchTemplate = feed.searchTemplate
+        nextPageUrl = feed.nextPageUrl
         _uiState.update {
             it.copy(
                 title = if (isSearch) "搜索结果" else feed.title.ifBlank { stack.lastOrNull()?.second ?: "" },
@@ -215,6 +219,7 @@ class OpdsViewModel(
                 isLoading = false,
                 searchMode = isSearch,
                 searchTemplate = searchTemplate,
+                nextPageUrl = nextPageUrl,
             )
         }
     }
@@ -231,6 +236,34 @@ class OpdsViewModel(
             loadCurrent()
         } else {
             onIntent(OpdsIntent.Download(entry))
+        }
+    }
+
+    private fun loadNextPage() {
+        val next = nextPageUrl ?: return
+        if (_uiState.value.isLoading) return
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        searchJob = viewModelScope.launch {
+            runCatching { OpdsRepository.loadFeed(next) }
+                .onSuccess { feed ->
+                    nextPageUrl = feed.nextPageUrl
+                    _uiState.update { state ->
+                        val existing = state.items.map { it.entry.href }.toMutableSet()
+                        val more = feed.entries
+                            .filter { existing.add(it.href) }
+                            .map { OpdsItemUi(it) }
+                        state.copy(
+                            items = (state.items + more).toImmutableList(),
+                            nextPageUrl = nextPageUrl,
+                            isLoading = false,
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = e.localizedMessage ?: "加载失败")
+                    }
+                }
         }
     }
 
