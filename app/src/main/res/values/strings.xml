@@ -4133,6 +4133,7 @@
     <string name="annotation_settings_title">Annotation settings</string>
     <string name="annotation_fab_color">Button color</string>
     <string name="annotation_panel_color">Panel color</string>
+    <string name="annotation_text_color">Text color</string>
     <string name="annotation_font_size">Font size: %1$d</string>
     <string name="annotation_font_weight">Font weight</string>
     <string name="annotation_weight_follow">Follow reader</string>
