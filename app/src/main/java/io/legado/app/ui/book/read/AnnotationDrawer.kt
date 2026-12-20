@@ -173,9 +173,9 @@ fun AnnotationDrawer(
                 Text(stringResource(R.string.annotation_font_size, fontSize), color = LegadoTheme.colorScheme.onSurface)
                 Slider(
                     value = fontSize.toFloat(),
-                    onValueChange = { fontSize = it.roundToInt().coerceIn(9, 24) },
+                    onValueChange = { fontSize = it.roundToInt().coerceIn(16, 30) },
                     onValueChangeFinished = { onSaveFontSize(fontSize) },
-                    valueRange = 9f..24f,
+                    valueRange = 16f..30f,
                 )
                 Spacer(Modifier.height(16.dp))
                 // 字重：0跟随主窗 1正常 2粗 3细，四个平分宽度
