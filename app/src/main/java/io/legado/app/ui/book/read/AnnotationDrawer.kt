@@ -71,7 +71,9 @@ fun AnnotationDrawer(
     onLoadChapter: suspend (Int) -> Pair<String, String>,
     readFabColor: () -> Int,
     readPanelColor: () -> Int,
+    readTextColor: () -> Int,
     onSaveColor: (Boolean, Int) -> Unit,
+    onSaveTextColor: (Int) -> Unit,
     readFontSize: () -> Int,
     readFontWeight: () -> Int,
     onSaveFontSize: (Int) -> Unit,
@@ -84,16 +86,19 @@ fun AnnotationDrawer(
     // 从持久化设置读色（未设置时回退菜单配色）；切换日/夜主题时重新读取
     var fabColorInt by remember { mutableIntStateOf(readFabColor()) }
     var panelColorInt by remember { mutableIntStateOf(readPanelColor()) }
+    var textColorInt by remember { mutableIntStateOf(readTextColor()) }
     var fontSize by remember { mutableIntStateOf(readFontSize()) }
     var fontWeight by remember { mutableIntStateOf(readFontWeight()) }
     LaunchedEffect(isNight) {
         fabColorInt = readFabColor()
         panelColorInt = readPanelColor()
+        textColorInt = readTextColor()
         fontSize = readFontSize()
         fontWeight = readFontWeight()
     }
     var showPicker by remember { mutableStateOf(false) }
-    var pickingFab by remember { mutableStateOf(true) }
+    // 0=按钮色 1=面板色 2=文字色
+    var pickerTarget by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchBody by remember { mutableStateOf("") }
@@ -104,6 +109,7 @@ fun AnnotationDrawer(
             AnnotationPanel(
                 fabColorInt = fabColorInt,
                 panelColorInt = panelColorInt,
+                textColorInt = textColorInt,
                 fontSize = fontSize,
                 fontWeight = fontWeight,
                 onOpenSettings = { showSettings = true },
@@ -133,15 +139,26 @@ fun AnnotationDrawer(
 
     ColorPickerSheet(
         show = showPicker,
-        initialColor = if (pickingFab) fabColorInt else panelColorInt,
+        initialColor = when (pickerTarget) {
+            0 -> fabColorInt
+            1 -> panelColorInt
+            else -> effectiveTextColor(panelColorInt, textColorInt)
+        },
         onDismissRequest = { showPicker = false },
         onColorSelected = { color ->
-            if (pickingFab) {
-                fabColorInt = color
-                onSaveColor(true, color)
-            } else {
-                panelColorInt = color
-                onSaveColor(false, color)
+            when (pickerTarget) {
+                0 -> {
+                    fabColorInt = color
+                    onSaveColor(true, color)
+                }
+                1 -> {
+                    panelColorInt = color
+                    onSaveColor(false, color)
+                }
+                else -> {
+                    textColorInt = color
+                    onSaveTextColor(color)
+                }
             }
             showPicker = false
         },
@@ -158,14 +175,21 @@ fun AnnotationDrawer(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.annotation_fab_color), modifier = Modifier.weight(1f), color = LegadoTheme.colorScheme.onSurface)
                     Box(Modifier.size(32.dp).clip(CircleShape).background(Color(fabColorInt)).border(1.dp, LegadoTheme.colorScheme.outline, CircleShape).clickable {
-                        pickingFab = true; showPicker = true
+                        pickerTarget = 0; showPicker = true
                     })
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.annotation_panel_color), modifier = Modifier.weight(1f), color = LegadoTheme.colorScheme.onSurface)
                     Box(Modifier.size(32.dp).clip(CircleShape).background(Color(panelColorInt)).border(1.dp, LegadoTheme.colorScheme.outline, CircleShape).clickable {
-                        pickingFab = false; showPicker = true
+                        pickerTarget = 1; showPicker = true
+                    })
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.annotation_text_color), modifier = Modifier.weight(1f), color = LegadoTheme.colorScheme.onSurface)
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color(effectiveTextColor(panelColorInt, textColorInt))).border(1.dp, LegadoTheme.colorScheme.outline, CircleShape).clickable {
+                        pickerTarget = 2; showPicker = true
                     })
                 }
                 Spacer(Modifier.height(16.dp))
@@ -244,10 +268,17 @@ private fun AnnotationFab(
     }
 }
 
+/** 注释文字颜色：已设置则用设置色，否则自动按面板深浅取黑/白 */
+private fun effectiveTextColor(panelColorInt: Int, textColorInt: Int): Int =
+    if (textColorInt != 0) textColorInt
+    else if (Color(panelColorInt).luminance() > 0.5f) Color.Black.toArgb()
+    else Color.White.toArgb()
+
 @Composable
 private fun AnnotationPanel(
     fabColorInt: Int,
     panelColorInt: Int,
+    textColorInt: Int,
     fontSize: Int,
     fontWeight: Int,
     onOpenSettings: () -> Unit,
@@ -333,7 +364,9 @@ private fun AnnotationPanel(
     }
 
     val panelColor = Color(panelColorInt)
-    val panelContent = if (panelColor.luminance() > 0.5f) Color.Black else Color.White
+    val autoContent = if (panelColor.luminance() > 0.5f) Color.Black else Color.White
+    val panelContent = if (textColorInt != 0) Color(textColorInt) else autoContent
+    val controlContent = autoContent
     // 正文左右距屏幕边各 9dp
     val sidePadding = 9.dp
 
@@ -419,7 +452,7 @@ private fun AnnotationPanel(
                         load(chapterIndex)
                     }
                 }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = null, tint = panelContent)
+                    Icon(Icons.Default.ArrowBack, contentDescription = null, tint = controlContent)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Slider(
@@ -434,15 +467,15 @@ private fun AnnotationPanel(
                         colors = SliderDefaults.colors(
                             thumbColor = Color(fabColorInt),
                             activeTrackColor = Color(fabColorInt),
-                            inactiveTrackColor = panelContent.copy(alpha = 0.25f),
-                            inactiveTickColor = panelContent.copy(alpha = 0.25f),
+                            inactiveTrackColor = controlContent.copy(alpha = 0.25f),
+                            inactiveTickColor = controlContent.copy(alpha = 0.25f),
                             activeTickColor = Color(fabColorInt),
                         ),
                     )
                     Text(
                         text = stringResource(R.string.annotation_chapter_progress, chapterIndex + 1, chapterCount),
                         style = LegadoTheme.typography.labelMedium,
-                        color = panelContent,
+                        color = controlContent,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -454,15 +487,15 @@ private fun AnnotationPanel(
                         load(chapterIndex)
                     }
                 }) {
-                    Icon(Icons.Default.ArrowForward, contentDescription = null, tint = panelContent)
+                    Icon(Icons.Default.ArrowForward, contentDescription = null, tint = controlContent)
                 }
                 // 搜索按钮：打开大弹窗搜索注释内容
                 IconButton(onClick = { onOpenSearch(body) }) {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = panelContent)
+                    Icon(Icons.Default.Search, contentDescription = null, tint = controlContent)
                 }
                 // 设置按钮：颜色、字号、字重、字体都在这里
                 IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = null, tint = panelContent)
+                    Icon(Icons.Default.Settings, contentDescription = null, tint = controlContent)
                 }
             }
         }
