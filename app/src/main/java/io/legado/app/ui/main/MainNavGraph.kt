@@ -71,6 +71,9 @@ import io.legado.app.ui.book.explore.ExploreShowRouteScreen
 import io.legado.app.ui.book.explore.ExploreShowViewModel
 import io.legado.app.ui.book.import.local.ImportBookRouteScreen
 import io.legado.app.ui.book.import.remote.RemoteBookRouteScreen
+import io.legado.app.feature.opds.OpdsScreen
+import io.legado.app.feature.opds.OpdsViewModel
+import org.koin.androidx.compose.koinViewModel
 import io.legado.app.ui.book.info.BookInfoRouteScreen
 import io.legado.app.ui.book.info.BookInfoViewModel
 import io.legado.app.ui.book.info.edit.BookInfoEditScreen
@@ -559,6 +562,9 @@ fun MainActivity.mainEntryProvider(
             onNavigateToRemoteImport = {
                 onNavigateToRoute(MainRouteImportRemote)
             },
+            onNavigateToOpds = {
+                onNavigateToRoute(MainRouteOpds)
+            },
             onNavigateToLocalImport = {
                 onNavigateToRoute(MainRouteImportLocal)
             },
@@ -865,6 +871,16 @@ fun MainActivity.mainEntryProvider(
     entry<MainRouteImportRemote> {
         RemoteBookRouteScreen(
             onBackClick = { onNavigateBack() }
+        )
+    }
+
+    entry<MainRouteOpds> {
+        val viewModel = koinViewModel<OpdsViewModel>()
+        OpdsScreen(
+            state = viewModel.uiState.collectAsStateWithLifecycle().value,
+            onIntent = viewModel::onIntent,
+            effects = viewModel.effects,
+            onBack = { onNavigateBack() },
         )
     }
 
