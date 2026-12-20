@@ -84,7 +84,9 @@ object OpdsParser {
                             rel == REL_SEARCH && searchTemplate == null &&
                                 href.contains("{searchTerms}") -> searchTemplate = resolve(href)
                             !inEntry -> Unit
-                            rel == REL_ACQUISITION || type.contains("epub") || type.contains("pdf") -> {
+                            rel.startsWith(REL_ACQUISITION) || type.contains("epub", true) ||
+                                type.contains("pdf", true) || type.contains("mobi", true) ||
+                                type.contains("azw", true) || type.contains("fb2", true) -> {
                                 // 同一本书有 epub/pdf/kindle 多个下载链接时优先 epub，再 pdf
                                 val priority = when {
                                     type.contains("epub", true) || href.contains(".epub", true) -> 3
