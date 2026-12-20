@@ -103,7 +103,7 @@ data class ReadSettings(
     val annotationFabColorNight: Int = 0,
     val annotationPanelColor: Int = 0,
     val annotationPanelColorNight: Int = 0,
-    val annotationFontSize: Int = 13,
+    val annotationFontSize: Int = 18,
     val annotationFontWeight: Int = 0,
     val readMenuTextColor: Int = 0,
     val readMenuTextColorNight: Int = 0,
