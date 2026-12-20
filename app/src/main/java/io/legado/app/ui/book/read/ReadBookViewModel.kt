@@ -2239,6 +2239,21 @@ class ReadBookViewModel(
         viewModelScope.launch { readSettingsRepository.setAnnotationFontWeight(weight) }
     }
 
+    /** 注释文字颜色：0 表示自动按面板深浅取黑/白 */
+    fun annotationTextColor(): Int {
+        val night = ReadStyleResolver.isNightTheme()
+        val cur = readSettingsRepository.currentSettings
+        return if (night) cur.annotationTextColorNight else cur.annotationTextColor
+    }
+
+    fun saveAnnotationTextColor(color: Int) {
+        val night = ReadStyleResolver.isNightTheme()
+        viewModelScope.launch {
+            if (night) readSettingsRepository.setAnnotationTextColorNight(color)
+            else readSettingsRepository.setAnnotationTextColor(color)
+        }
+    }
+
     fun saveAnnotationColor(fab: Boolean, color: Int) {
         val night = ReadStyleResolver.isNightTheme()
         viewModelScope.launch {
