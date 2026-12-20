@@ -158,6 +158,9 @@ data object MainRouteImportLocal : MainRoute
 data object MainRouteImportRemote : MainRoute
 
 @Serializable
+data object MainRouteOpds : MainRoute
+
+@Serializable
 data object MainRouteReadRecord : MainRoute
 
 @Serializable
