@@ -200,6 +200,7 @@ object MainNavigator {
 
             MainRouteImportLocal,
             MainRouteImportRemote,
+            MainRouteOpds,
             is MainRouteCache,
             MainRouteBookCacheManage,
             is MainRouteReadBook,
