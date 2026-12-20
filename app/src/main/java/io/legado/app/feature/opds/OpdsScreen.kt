@@ -27,6 +27,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,16 +40,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
+import io.legado.app.feature.opds.model.OpdsRepository
 import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.EmptyMessage
+import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.button.series.SmallTonalButton
 import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.icon.AppIcon
+import io.legado.app.ui.widget.components.icon.AppIcons
 import io.legado.app.ui.widget.components.list.ListScaffold
+import io.legado.app.ui.widget.components.menu.AppAction
+import io.legado.app.ui.widget.components.menu.AppActionGroup
 import io.legado.app.ui.widget.components.progressIndicator.AppCircularProgressIndicator
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
+import io.legado.app.ui.widget.components.topbar.TopBarActionButton
 import io.legado.app.utils.toastOnUi
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,17 +70,98 @@ fun OpdsScreen(
 ) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     val context = LocalContext.current
+    var showAddServer by remember { mutableStateOf(false) }
+    var newServerUrl by remember { mutableStateOf("") }
+    var newServerName by remember { mutableStateOf("") }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val addServerUrlValid = runCatching {
+        val raw = newServerUrl.trim()
+        if (raw.isEmpty()) false else {
+            val normalized = if (raw.startsWith("http://", true) ||
+                raw.startsWith("https://", true)
+            ) {
+                raw
+            } else {
+                "https://$raw"
+            }
+            !java.net.URI(normalized).host.isNullOrBlank()
+        }
+    }.getOrDefault(false)
 
     LaunchedEffect(Unit) { onIntent(OpdsIntent.Initialize) }
     LaunchedEffect(Unit) {
         effects.collect { effect ->
             when (effect) {
                 is OpdsEffect.ShowToast -> context.toastOnUi(effect.message)
+                is OpdsEffect.ShowToastRes -> context.toastOnUi(context.getString(effect.resId))
                 is OpdsEffect.Downloaded -> context.toastOnUi(
                     context.getString(R.string.opds_downloaded, effect.title)
                 )
             }
         }
+    }
+
+    if (showAddServer) {
+        AppAlertDialog(
+            show = true,
+            onDismissRequest = { showAddServer = false },
+            title = stringResource(R.string.opds_add_server),
+            confirmText = stringResource(R.string.ok),
+            confirmEnabled = addServerUrlValid,
+            onConfirm = {
+                onIntent(OpdsIntent.AddServer(newServerName, newServerUrl))
+                showAddServer = false
+                newServerName = ""
+                newServerUrl = ""
+            },
+            dismissText = stringResource(R.string.cancel),
+            onDismiss = { showAddServer = false },
+            content = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AppTextField(
+                        value = newServerUrl,
+                        onValueChange = { newServerUrl = it },
+                        label = stringResource(R.string.opds_server_url),
+                        singleLine = true,
+                        isError = newServerUrl.isNotBlank() && !addServerUrlValid,
+                        supportingText = if (newServerUrl.isNotBlank() && !addServerUrlValid) {
+                            {
+                                AppText(
+                                    text = stringResource(R.string.opds_server_invalid),
+                                    style = LegadoTheme.typography.labelSmall,
+                                    color = LegadoTheme.colorScheme.error,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    AppTextField(
+                        value = newServerName,
+                        onValueChange = { newServerName = it },
+                        label = stringResource(R.string.opds_server_name),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+        )
+    }
+    if (showDeleteConfirm) {
+        AppAlertDialog(
+            show = true,
+            onDismissRequest = { showDeleteConfirm = false },
+            title = stringResource(R.string.opds_delete_server),
+            text = stringResource(R.string.opds_delete_server_confirm),
+            confirmText = stringResource(R.string.ok),
+            onConfirm = {
+                onIntent(OpdsIntent.DeleteServer(state.currentServerUrl))
+                showDeleteConfirm = false
+            },
+            dismissText = stringResource(R.string.cancel),
+            onDismiss = { showDeleteConfirm = false },
+        )
     }
 
     ListScaffold(
@@ -79,6 +173,48 @@ fun OpdsScreen(
         onSearchQueryChange = { onIntent(OpdsIntent.SetSearchKey(it)) },
         onSearchSubmit = { onIntent(OpdsIntent.SubmitSearch(it)) },
         searchPlaceholder = stringResource(R.string.opds_search_hint),
+        topBarActions = {
+            TopBarActionButton(
+                onClick = { showAddServer = true },
+                imageVector = AppIcons.Add,
+                contentDescription = stringResource(R.string.opds_add_server),
+            )
+        },
+        menuGroups = persistentListOf(
+            AppActionGroup(
+                id = "opds_servers",
+                actions = state.servers.map { server ->
+                    AppAction(
+                        id = "opds_server:${server.url}",
+                        label = server.name.ifBlank { server.url },
+                        selected = server.url == state.currentServerUrl,
+                    )
+                }.toImmutableList(),
+            ),
+            AppActionGroup(
+                id = "opds_actions",
+                actions = buildList {
+                    add(AppAction("opds_add_server", stringResource(R.string.opds_add_server)))
+                    if (state.currentServerUrl != OpdsRepository.builtInServer.url) {
+                        add(
+                            AppAction(
+                                id = "opds_delete_server",
+                                label = stringResource(R.string.opds_delete_server),
+                                destructive = true,
+                            )
+                        )
+                    }
+                }.toImmutableList(),
+            ),
+        ),
+        onMenuAction = { id ->
+            when {
+                id == "opds_add_server" -> showAddServer = true
+                id == "opds_delete_server" -> showDeleteConfirm = true
+                id.startsWith("opds_server:") ->
+                    onIntent(OpdsIntent.SelectServer(id.removePrefix("opds_server:")))
+            }
+        },
         bottomContent = {
             OpdsPathBar(
                 pathNames = state.pathNames,
