@@ -41,7 +41,7 @@ object OpdsRepository {
             header("Accept", ACCEPT)
             header("Accept-Language", "zh-TW,zh;q=0.9")
         }.string()
-        OpdsParser.parse(body)
+        OpdsParser.parse(body, url)
     }
 
     /** 用搜索模板构造搜索 URL（关键词先转繁体再 URL 编码）。 */
