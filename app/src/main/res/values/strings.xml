@@ -1465,6 +1465,12 @@
     <string name="opds_error">Load failed</string>
     <string name="opds_download">Download to shelf</string>
     <string name="opds_downloaded">Added to shelf: %1$s</string>
+    <string name="opds_add_server">Add OPDS address</string>
+    <string name="opds_server_url">OPDS URL</string>
+    <string name="opds_server_name">Name (optional)</string>
+    <string name="opds_server_invalid">Invalid address; must start with http:// or https://</string>
+    <string name="opds_delete_server">Delete current server</string>
+    <string name="opds_delete_server_confirm">Delete the current OPDS server?</string>
     <string name="bitmap_cache_size_summary">Current cache max size %1$s MB</string>
     <string name="bitmap_cache_size">Bitmap Cache Size</string>
     <string name="image_retain_number_summary">Keep the number of chapters read %s</string>
