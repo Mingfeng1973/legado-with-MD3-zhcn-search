@@ -158,6 +158,8 @@ object PreferKey {
     const val doublePageHorizontal = "doubleHorizontalPage"
     const val readUrlOpenInBrowser = "readUrlInBrowser"
     const val defaultBookTreeUri = "defaultBookTreeUri"
+    const val opdsServers = "opdsServers"
+    const val opdsCurrentServer = "opdsCurrentServer"
     const val importBookPath = "importBookPath"
     const val uploadRule = "uploadRule"
     const val tocUiUseReplace = "tocUiUseReplace"
