@@ -486,7 +486,7 @@ class ReadSettingsRepository(
             annotationFabColorNight = compatDsValue(Keys.AnnotationFabColorNight, 0),
             annotationPanelColor = compatDsValue(Keys.AnnotationPanelColor, 0),
             annotationPanelColorNight = compatDsValue(Keys.AnnotationPanelColorNight, 0),
-            annotationFontSize = compatDsValue(Keys.AnnotationFontSize, 13),
+            annotationFontSize = compatDsValue(Keys.AnnotationFontSize, 18),
             annotationFontWeight = compatDsValue(Keys.AnnotationFontWeight, 0),
             readMenuTextColor = compatDsValue(Keys.ReadMenuTextColor, 0),
             readMenuTextColorNight = compatDsValue(Keys.ReadMenuTextColorNight, 0),
