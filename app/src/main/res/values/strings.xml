@@ -1459,6 +1459,12 @@
     <string name="download_book_fail">Download Fail</string>
     <string name="upload_to_remote">Upload</string>
     <string name="add_remote_book">Remote Books</string>
+    <string name="opds_catalog">OPDS Catalog</string>
+    <string name="opds_search_hint">Search titles (auto traditional)</string>
+    <string name="opds_empty">Nothing here</string>
+    <string name="opds_error">Load failed</string>
+    <string name="opds_download">Download to shelf</string>
+    <string name="opds_downloaded">Added to shelf: %1$s</string>
     <string name="bitmap_cache_size_summary">Current cache max size %1$s MB</string>
     <string name="bitmap_cache_size">Bitmap Cache Size</string>
     <string name="image_retain_number_summary">Keep the number of chapters read %s</string>
