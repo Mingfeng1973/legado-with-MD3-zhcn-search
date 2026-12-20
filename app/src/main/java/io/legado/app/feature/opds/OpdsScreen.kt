@@ -253,6 +253,24 @@ fun OpdsScreen(
                                 onDownload = { onIntent(OpdsIntent.Download(item.entry)) },
                             )
                         }
+                        if (state.nextPageUrl != null) {
+                            item(key = "opds_load_more") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (state.isLoading) {
+                                        AppCircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                    } else {
+                                        SmallTonalButton(
+                                            onClick = { onIntent(OpdsIntent.LoadNextPage) },
+                                            text = stringResource(R.string.opds_load_more),
+                                            contentDescription = stringResource(R.string.opds_load_more),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
