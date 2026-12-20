@@ -54,11 +54,28 @@ object OpdsRepository {
     /** 把 OPDS 里的 epub 直链下载并导入书架。返回导入的书名。 */
     suspend fun downloadToShelf(entry: OpdsEntry): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val fileName = sanitizeFileName(entry.title) + ".epub"
+            val fileName = sanitizeFileName(entry.title) + "." + suffixFor(entry)
             val book = LocalBook.importFileOnLine(entry.href, fileName)
             book.name.ifBlank { entry.title }
         }
     }
+
+    /** 按链接类型/URL 判断文件后缀，避免非 epub 资源被保存成 .epub。 */
+    private fun suffixFor(entry: OpdsEntry): String {
+        val mime = entry.mimeType.lowercase()
+        val url = entry.href.substringBefore('#').substringBefore('?').lowercase()
+        return when {
+            mime.contains("epub") || url.endsWith(".epub") || url.contains(".epub.") -> "epub"
+            mime.contains("pdf") || url.endsWith(".pdf") || url.contains(".pdf.") -> "pdf"
+            mime.contains("mobipocket") || mime.contains("azw") ||
+                url.endsWith(".mobi") || url.endsWith(".azw3") -> "mobi"
+            typeContainsFb2(mime, url) -> "fb2"
+            else -> "epub"
+        }
+    }
+
+    private fun typeContainsFb2(mime: String, url: String): Boolean =
+        mime.contains("fb2") || url.endsWith(".fb2")
 
     private fun sanitizeFileName(name: String): String =
         name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).trim()
