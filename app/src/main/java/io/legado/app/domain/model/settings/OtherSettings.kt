@@ -12,6 +12,9 @@ data class OtherSettings(
     val ignoreBatteryPermission: Boolean = true,
     val firebaseEnable: Boolean = true,
     val defaultBookTreeUri: String? = null,
+    // OPDS 自定义服务器列表（JSON）与当前选中服务器地址
+    val opdsServers: String? = null,
+    val opdsCurrentServer: String? = null,
     val antiAlias: Boolean = false,
     val replaceEnableDefault: Boolean = true,
     val autoClearExpired: Boolean = true,
