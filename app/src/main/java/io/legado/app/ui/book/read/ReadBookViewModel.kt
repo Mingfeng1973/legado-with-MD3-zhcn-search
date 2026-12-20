@@ -2223,16 +2223,16 @@ class ReadBookViewModel(
             }
     }
 
-    /** 注释窗字号（sp），默认13 */
+    /** 注释窗字号（sp），默认18 */
     fun annotationFontSize(): Int =
-        readSettingsRepository.currentSettings.annotationFontSize.takeIf { it in 9..30 } ?: 13
+        readSettingsRepository.currentSettings.annotationFontSize.takeIf { it in 16..30 } ?: 18
 
     /** 注释窗字重：0跟随主窗 1正常 2粗 3细 */
     fun annotationFontWeight(): Int =
         readSettingsRepository.currentSettings.annotationFontWeight.coerceIn(0, 3)
 
     fun saveAnnotationFontSize(size: Int) {
-        viewModelScope.launch { readSettingsRepository.setAnnotationFontSize(size) }
+        viewModelScope.launch { readSettingsRepository.setAnnotationFontSize(size.coerceIn(16, 30)) }
     }
 
     fun saveAnnotationFontWeight(weight: Int) {
