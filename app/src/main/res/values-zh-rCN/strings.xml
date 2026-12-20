@@ -1406,6 +1406,12 @@
     <string name="opds_error">加载失败</string>
     <string name="opds_download">下载到书架</string>
     <string name="opds_downloaded">已加入书架: %1$s</string>
+    <string name="opds_add_server">添加 OPDS 地址</string>
+    <string name="opds_server_url">OPDS 地址</string>
+    <string name="opds_server_name">名称（可选）</string>
+    <string name="opds_server_invalid">地址无效，需要 http:// 或 https:// 开头</string>
+    <string name="opds_delete_server">删除当前服务器</string>
+    <string name="opds_delete_server_confirm">确定删除当前 OPDS 服务器？</string>
     <string name="bitmap_cache_size_summary">当前最大缓存 %1$s MB</string>
     <string name="bitmap_cache_size">图片绘制缓存</string>
     <string name="image_retain_number_summary">保留已读章节数量 %s</string>
