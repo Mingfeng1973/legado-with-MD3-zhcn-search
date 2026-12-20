@@ -1471,6 +1471,7 @@
     <string name="opds_server_invalid">Invalid address; must start with http:// or https://</string>
     <string name="opds_delete_server">Delete current server</string>
     <string name="opds_delete_server_confirm">Delete the current OPDS server?</string>
+    <string name="opds_load_more">Load more</string>
     <string name="bitmap_cache_size_summary">Current cache max size %1$s MB</string>
     <string name="bitmap_cache_size">Bitmap Cache Size</string>
     <string name="image_retain_number_summary">Keep the number of chapters read %s</string>
