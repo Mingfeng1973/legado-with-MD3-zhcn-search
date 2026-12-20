@@ -199,6 +199,7 @@ fun BookshelfRouteScreen(
     onBookLongClick: (book: BookShelfItem, sharedCoverKey: String?) -> Unit,
     onNavigateToSearch: (String) -> Unit,
     onNavigateToRemoteImport: () -> Unit,
+    onNavigateToOpds: () -> Unit,
     onNavigateToLocalImport: () -> Unit,
     onNavigateToCache: (Long) -> Unit,
     onNavigateToSettings: () -> Unit = {},
@@ -233,6 +234,7 @@ fun BookshelfRouteScreen(
         onBookLongClick = onBookLongClick,
         onNavigateToSearch = onNavigateToSearch,
         onNavigateToRemoteImport = onNavigateToRemoteImport,
+        onNavigateToOpds = onNavigateToOpds,
         onNavigateToLocalImport = onNavigateToLocalImport,
         onNavigateToCache = onNavigateToCache,
         onNavigateToSettings = onNavigateToSettings,
@@ -258,6 +260,7 @@ fun BookshelfScreen(
     onBookLongClick: (book: BookShelfItem, sharedCoverKey: String?) -> Unit,
     onNavigateToSearch: (String) -> Unit,
     onNavigateToRemoteImport: () -> Unit,
+    onNavigateToOpds: () -> Unit,
     onNavigateToLocalImport: () -> Unit,
     onNavigateToCache: (Long) -> Unit,
     // 私密功能需要本地密码，未设置时引导去设置页
@@ -727,6 +730,7 @@ fun BookshelfScreen(
                                     )
                                 )
                             }
+                            add(AppAction("add_opds", stringResource(R.string.opds_catalog), icon = AppIcons.leadingOrNull(Icons.Default.CloudDownload)))
                             add(AppAction("add_remote", stringResource(R.string.add_remote_book), icon = AppIcons.leadingOrNull(Icons.Default.Wifi)))
                             add(AppAction("add_local", stringResource(R.string.book_local), icon = AppIcons.leadingOrNull(Icons.Default.Save)))
                             add(AppAction("update_toc", stringResource(R.string.update_toc), icon = AppIcons.leadingOrNull(Icons.Default.Refresh)))
@@ -746,6 +750,7 @@ fun BookshelfScreen(
                             onAction = { id ->
                                 when (id) {
                                     "alternate_search" -> onAlternateSearch()
+                                    "add_opds" -> onNavigateToOpds()
                                     "add_remote" -> onNavigateToRemoteImport()
                                     "add_local" -> onNavigateToLocalImport()
                                     "update_toc" -> onIntent(BookshelfIntent.RefreshToc(uiState.items))
