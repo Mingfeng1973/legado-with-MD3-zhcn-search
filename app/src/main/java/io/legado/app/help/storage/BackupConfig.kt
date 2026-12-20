@@ -230,6 +230,8 @@ object BackupConfig {
         PreferKey.annotationFabColorNight,
         PreferKey.annotationPanelColor,
         PreferKey.annotationPanelColorNight,
+        PreferKey.annotationTextColor,
+        PreferKey.annotationTextColorNight,
         PreferKey.annotationFontSize,
         PreferKey.selectionMagnifierZoom,
         PreferKey.annotationFontWeight,
