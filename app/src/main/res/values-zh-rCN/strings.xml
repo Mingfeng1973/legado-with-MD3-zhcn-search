@@ -4127,6 +4127,7 @@
     <string name="annotation_settings_title">注释窗设置</string>
     <string name="annotation_fab_color">按钮颜色</string>
     <string name="annotation_panel_color">面板颜色</string>
+    <string name="annotation_text_color">文字颜色</string>
     <string name="annotation_font_size">字号：%1$d</string>
     <string name="annotation_font_weight">字重</string>
     <string name="annotation_weight_follow">跟随主窗</string>
