@@ -1,0 +1,133 @@
+package io.legado.app.feature.opds.model
+
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.StringReader
+
+/** OPDS feed 中的一个条目：要么是子目录（navigation），要么是可下载的书（acquisition）。 */
+data class OpdsEntry(
+    val title: String,
+    val id: String,
+    val href: String,
+    val isDirectory: Boolean,
+    val author: String = "",
+    val coverUrl: String = "",
+    val thumbnailUrl: String = "",
+    val mimeType: String = "",
+)
+
+/** 解析后的 OPDS feed。 */
+data class OpdsFeed(
+    val title: String,
+    val entries: List<OpdsEntry>,
+    /** 服务器提供的搜索模板，含 {searchTerms} 占位符。 */
+    val searchTemplate: String?,
+)
+
+/**
+ * OPDS / Atom feed 解析器。基于项目已有的 XmlPullParser 用法（见 RssParserDefault）。
+ * isNamespaceAware=false，默认命名空间的标签名就是 entry/link/title 等。
+ */
+object OpdsParser {
+
+    private const val REL_ACQUISITION = "http://opds-spec.org/acquisition"
+    private const val REL_IMAGE = "http://opds-spec.org/image"
+    private const val REL_THUMBNAIL = "http://opds-spec.org/image/thumbnail"
+    private const val REL_SEARCH = "search"
+
+    fun parse(xml: String): OpdsFeed {
+        val factory = XmlPullParserFactory.newInstance()
+        factory.isNamespaceAware = false
+        val parser = factory.newPullParser()
+        parser.setInput(StringReader(xml))
+
+        var feedTitle = ""
+        var searchTemplate: String? = null
+        val entries = mutableListOf<OpdsEntry>()
+
+        var currentTitle = ""
+        var currentId = ""
+        var currentAuthor = ""
+        var currentCover = ""
+        var currentThumb = ""
+        var currentMime = ""
+        var currentAcquisitionHref = ""
+        var currentSubsectionHref = ""
+        var inEntry = false
+        var inAuthor = false
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "title" -> {
+                        val text = parser.nextText().trim()
+                        if (inEntry) currentTitle = text else if (feedTitle.isEmpty()) feedTitle = text
+                    }
+                    "id" -> if (inEntry) currentId = parser.nextText().trim()
+                    "name" -> if (inEntry && inAuthor) currentAuthor = parser.nextText().trim()
+                    "author" -> if (inEntry) inAuthor = true
+                    "link" -> {
+                        val rel = parser.getAttributeValue(null, "rel") ?: ""
+                        val href = parser.getAttributeValue(null, "href") ?: ""
+                        val type = parser.getAttributeValue(null, "type") ?: ""
+                        when {
+                            rel == REL_SEARCH && searchTemplate == null -> searchTemplate = href
+                            !inEntry -> Unit
+                            rel == REL_ACQUISITION || type.contains("epub") || type.contains("pdf") -> {
+                                currentAcquisitionHref = href
+                                currentMime = type
+                            }
+                            rel == REL_THUMBNAIL -> currentThumb = href
+                            rel == REL_IMAGE -> currentCover = href
+                            rel.contains("subsection") || type.contains("opds-catalog") -> {
+                                currentSubsectionHref = href
+                            }
+                        }
+                    }
+                    "entry" -> {
+                        inEntry = true
+                        currentTitle = ""
+                        currentId = ""
+                        currentAuthor = ""
+                        currentCover = ""
+                        currentThumb = ""
+                        currentMime = ""
+                        currentAcquisitionHref = ""
+                        currentSubsectionHref = ""
+                    }
+                }
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "author" -> inAuthor = false
+                    "entry" -> {
+                        val href = currentAcquisitionHref.ifBlank { currentSubsectionHref }
+                        if (href.isNotBlank() && currentTitle.isNotBlank()) {
+                            entries += OpdsEntry(
+                                title = currentTitle,
+                                id = currentId.ifBlank { href },
+                                href = href,
+                                isDirectory = currentAcquisitionHref.isBlank(),
+                                author = currentAuthor,
+                                coverUrl = currentCover,
+                                thumbnailUrl = currentThumb,
+                                mimeType = currentMime,
+                            )
+                        }
+                        inEntry = false
+                    }
+                }
+            }
+            event = parser.next()
+        }
+
+        return OpdsFeed(
+            title = feedTitle,
+            entries = entries,
+            searchTemplate = searchTemplate,
+        )
+    }
+
+    /** 把搜索模板里的 {searchTerms} 替换为给定词（调用方负责简繁转换与编码）。 */
+    fun buildSearchUrl(template: String, term: String): String =
+        template.replace("{searchTerms}", term)
+}
