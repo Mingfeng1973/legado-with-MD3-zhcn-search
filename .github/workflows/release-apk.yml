@@ -10,7 +10,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      VERSION_TAG: v3.26.35-md3-zhcn-v79
+      VERSION_TAG: v3.26.35-md3-zhcn-v80
     steps:
       - uses: actions/checkout@v5
         with:
