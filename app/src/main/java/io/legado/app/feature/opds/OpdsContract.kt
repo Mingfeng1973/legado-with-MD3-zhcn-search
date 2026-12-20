@@ -26,6 +26,8 @@ data class OpdsUiState(
     private val searchMode: Boolean = false,
     /** 搜索模板由根 feed 提供；为空表示服务器不支持搜索。 */
     val searchTemplate: String? = null,
+    /** 下一页 feed 地址；为空表示当前列表已到底。 */
+    val nextPageUrl: String? = null,
     val errorMessage: String? = null,
     /** 可用 OPDS 服务器（内置 + 自定义）。 */
     val servers: ImmutableList<OpdsServer> = persistentListOf(),
@@ -44,6 +46,7 @@ sealed interface OpdsIntent {
     data class ToggleSearch(val enabled: Boolean) : OpdsIntent
     data class SetSearchKey(val key: String) : OpdsIntent
     data class SubmitSearch(val key: String) : OpdsIntent
+    data object LoadNextPage : OpdsIntent
     data class Download(val entry: OpdsEntry) : OpdsIntent
     data class AddServer(val name: String, val url: String) : OpdsIntent
     data class SelectServer(val url: String) : OpdsIntent
