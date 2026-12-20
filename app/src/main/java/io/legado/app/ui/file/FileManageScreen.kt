@@ -59,7 +59,6 @@ import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarActionButton
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
-import io.legado.app.ui.widget.components.topbar.TopBarTextActionButton
 import io.legado.app.utils.ConvertUtils
 
 /**
@@ -107,9 +106,9 @@ fun FileManageScreen(
                             ),
                         )
                         if (state.pickFolderMode) {
-                            TopBarTextActionButton(
+                            TopBarActionButton(
                                 onClick = onPickCurrentFolder,
-                                text = stringResource(R.string.select_folder),
+                                imageVector = AppIcons.Check,
                                 contentDescription = stringResource(R.string.select_folder),
                             )
                         }
