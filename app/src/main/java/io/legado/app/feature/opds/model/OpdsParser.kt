@@ -35,7 +35,15 @@ object OpdsParser {
     private const val REL_THUMBNAIL = "http://opds-spec.org/image/thumbnail"
     private const val REL_SEARCH = "search"
 
-    fun parse(xml: String): OpdsFeed {
+    fun parse(xml: String, baseUrl: String? = null): OpdsFeed {
+        fun resolve(href: String): String {
+            if (href.isBlank()) return href
+            val base = baseUrl?.takeIf { it.isNotBlank() } ?: return href
+            return runCatching { java.net.URI(base).resolve(href).toString() }.getOrElse {
+                runCatching { java.net.URL(java.net.URL(base), href).toString() }.getOrDefault(href)
+            }
+        }
+
         val factory = XmlPullParserFactory.newInstance()
         factory.isNamespaceAware = false
         val parser = factory.newPullParser()
@@ -52,6 +60,7 @@ object OpdsParser {
         var currentThumb = ""
         var currentMime = ""
         var currentAcquisitionHref = ""
+        var currentAcquisitionPriority = 0
         var currentSubsectionHref = ""
         var inEntry = false
         var inAuthor = false
@@ -72,16 +81,26 @@ object OpdsParser {
                         val href = parser.getAttributeValue(null, "href") ?: ""
                         val type = parser.getAttributeValue(null, "type") ?: ""
                         when {
-                            rel == REL_SEARCH && searchTemplate == null -> searchTemplate = href
+                            rel == REL_SEARCH && searchTemplate == null &&
+                                href.contains("{searchTerms}") -> searchTemplate = resolve(href)
                             !inEntry -> Unit
                             rel == REL_ACQUISITION || type.contains("epub") || type.contains("pdf") -> {
-                                currentAcquisitionHref = href
-                                currentMime = type
+                                // 同一本书有 epub/pdf/kindle 多个下载链接时优先 epub，再 pdf
+                                val priority = when {
+                                    type.contains("epub", true) || href.contains(".epub", true) -> 3
+                                    type.contains("pdf", true) || href.contains(".pdf", true) -> 2
+                                    else -> 1
+                                }
+                                if (priority > currentAcquisitionPriority) {
+                                    currentAcquisitionHref = resolve(href)
+                                    currentMime = type
+                                    currentAcquisitionPriority = priority
+                                }
                             }
-                            rel == REL_THUMBNAIL -> currentThumb = href
-                            rel == REL_IMAGE -> currentCover = href
+                            rel == REL_THUMBNAIL -> currentThumb = resolve(href)
+                            rel == REL_IMAGE -> currentCover = resolve(href)
                             rel.contains("subsection") || type.contains("opds-catalog") -> {
-                                currentSubsectionHref = href
+                                currentSubsectionHref = resolve(href)
                             }
                         }
                     }
@@ -94,6 +113,7 @@ object OpdsParser {
                         currentThumb = ""
                         currentMime = ""
                         currentAcquisitionHref = ""
+                        currentAcquisitionPriority = 0
                         currentSubsectionHref = ""
                     }
                 }
