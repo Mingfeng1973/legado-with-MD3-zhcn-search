@@ -73,7 +73,6 @@ import io.legado.app.ui.book.import.local.ImportBookRouteScreen
 import io.legado.app.ui.book.import.remote.RemoteBookRouteScreen
 import io.legado.app.feature.opds.OpdsScreen
 import io.legado.app.feature.opds.OpdsViewModel
-import org.koin.androidx.compose.koinViewModel
 import io.legado.app.ui.book.info.BookInfoRouteScreen
 import io.legado.app.ui.book.info.BookInfoViewModel
 import io.legado.app.ui.book.info.edit.BookInfoEditScreen
