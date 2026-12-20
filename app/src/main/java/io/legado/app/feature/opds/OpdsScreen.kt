@@ -221,8 +221,6 @@ private fun OpdsItem(
                 AppText(
                     text = entry.title,
                     style = LegadoTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (entry.author.isNotBlank()) {
                     AppText(
