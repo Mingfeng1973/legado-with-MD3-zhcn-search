@@ -902,6 +902,7 @@ fun ReadBookRouteScreen(
                 onBrightnessCancel = cancelEdgeBrightness,
                 configuredTouchSlopPx = readPreferences.pageTouchSlop,
                 noAnimationScrollPage = readPreferences.noAnimScrollPage,
+                flingNoChapterCross = readPreferences.flingNoChapterCross,
                 externalPageTurns = controller.composePageTurns,
                 externalSelectionCancels = controller.composeSelectionCancels,
                 externalSelectionExtensions = controller.composeSelectionExtensions,
