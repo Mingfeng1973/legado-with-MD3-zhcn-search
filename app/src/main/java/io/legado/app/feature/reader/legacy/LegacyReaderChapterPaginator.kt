@@ -73,6 +73,11 @@ suspend fun paginateLegacyReaderChapterSafely(
     paginate()
 } catch (error: CancellationException) {
     throw error
+} catch (error: OutOfMemoryError) {
+    LegacyReaderChapterPaginationResult.Unsupported(
+        "out-of-memory: ${error.message ?: "unknown"}\n" +
+            error.stackTrace.take(8).joinToString("\n") { it.toString() },
+    )
 } catch (error: Exception) {
     LegacyReaderChapterPaginationResult.Unsupported(
         // 把 message 与栈顶带进 reason：越界类异常的 message 就是
