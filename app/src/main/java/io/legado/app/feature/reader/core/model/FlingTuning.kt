@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import io.legado.app.help.config.AppConfigStore
 import splitties.init.appCtx
 
@@ -14,6 +15,7 @@ import splitties.init.appCtx
  */
 object FlingTuning {
     private const val PREFS = "fling_tuning"
+    private const val KEY_ENABLED = "enabled"
     private const val KEY_GAIN = "gain"
     private const val KEY_MIN = "min_speed"
     private const val KEY_MAX = "max_speed"
@@ -54,6 +56,7 @@ object FlingTuning {
     // object field would keep the old spec until some unrelated recomposition (previously
     // a restart). Loading happens once, lazily, from SharedPreferences.
     private class TuningValues(prefs: SharedPreferences?) {
+        val enabled = mutableStateOf(prefs?.getBoolean(KEY_ENABLED, false) ?: false)
         val gain = mutableFloatStateOf(
             (prefs?.getFloat(KEY_GAIN, DEFAULT_GAIN) ?: DEFAULT_GAIN)
                 .coerceIn(MIN_GAIN, MAX_GAIN),
@@ -81,6 +84,14 @@ object FlingTuning {
     }
 
     private val values by lazy { TuningValues(prefs()) }
+
+    /** 电子书是否套用下面这套滑动参数；默认关闭，关闭时电子书使用 v11 的原始速度 + 系统衰减。 */
+    var enabled: Boolean
+        get() = values.enabled.value
+        set(value) {
+            values.enabled.value = value
+            prefs()?.edit()?.putBoolean(KEY_ENABLED, value)?.apply()
+        }
 
     var gain: Float
         get() = values.gain.floatValue
