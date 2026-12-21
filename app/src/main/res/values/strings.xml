@@ -1741,6 +1741,8 @@
     <string name="font_weight_custom_description">Custom weight only applies to variable fonts</string>
     <string name="keep_swipe_tip">Keep swiping to load the next chapter…</string>
     <string name="show_fling_tuning_panel">显示滑动参数调节按钮</string>
+    <string name="fling_no_chapter_cross">Stop inertial scroll at chapter end</string>
+    <string name="fling_no_chapter_cross_summary">Inertial scroll stops at the chapter boundary; drag to enter the next chapter.</string>
     <string name="enable_optimize_render">Enable Render Optimization</string>
     <string name="ignore_battery_permission_rationale">Reading requires requesting background permission to keep the service running properly</string>
     <string name="simulated_reading">Simulated Reading</string>
