@@ -38,7 +38,7 @@ class ReadSettingsMappingTest {
         val actualKeys = ReadSettings().toGatewayPrefMap().keys
         val expectedKeys = ReadSettings().expectedGatewayPrefMap().keys
 
-        assertEquals(129, actualKeys.size)
+        assertEquals(132, actualKeys.size)
         assertEquals(expectedKeys, actualKeys)
     }
 
@@ -253,6 +253,7 @@ private fun readSettingsMappingSamples(): List<ReadSettings> {
         base.copy(noAnimScrollPage = true),
         base.copy(optimizeRender = true),
         base.copy(showFlingTuningPanel = true),
+        base.copy(flingNoChapterCross = false),
         base.copy(disableReturnKey = true),
         base.copy(showReadTitleAddition = false),
         base.copy(readUrlInBrowser = true),
@@ -307,7 +308,10 @@ private fun ReadSettings.expectedGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.noAnimScrollPage to noAnimScrollPage,
     PreferKey.clickImgWay to clickImgWay,
     PreferKey.optimizeRender to optimizeRender,
+    PreferKey.annotationTextColor to annotationTextColor,
+    PreferKey.annotationTextColorNight to annotationTextColorNight,
     PreferKey.showFlingTuningPanel to showFlingTuningPanel,
+    PreferKey.flingNoChapterCross to flingNoChapterCross,
     PreferKey.disableReturnKey to disableReturnKey,
     PreferKey.expandTextMenu to expandTextMenu,
     PreferKey.showSelectMenuIcon to showSelectMenuIcon,
