@@ -444,6 +444,7 @@ class ReadSettingsRepository(
             clickImgWay = compatDsValue(Keys.ClickImgWay, "2"),
             optimizeRender = compatDsValue(Keys.OptimizeRender, false),
             showFlingTuningPanel = compatDsValue(Keys.ShowFlingTuningPanel, false),
+            flingNoChapterCross = compatDsValue(Keys.FlingNoChapterCross, true),
             disableReturnKey = compatDsValue(Keys.DisableReturnKey, false),
             expandTextMenu = compatDsValue(Keys.ExpandTextMenu, false),
             showSelectMenuIcon = compatDsValue(Keys.ShowSelectMenuIcon, true),
@@ -586,6 +587,7 @@ class ReadSettingsRepository(
         val ClickImgWay = stringPreferencesKey(PreferKey.clickImgWay)
         val OptimizeRender = booleanPreferencesKey(PreferKey.optimizeRender)
         val ShowFlingTuningPanel = booleanPreferencesKey(PreferKey.showFlingTuningPanel)
+        val FlingNoChapterCross = booleanPreferencesKey(PreferKey.flingNoChapterCross)
         val DisableReturnKey = booleanPreferencesKey(PreferKey.disableReturnKey)
         val ExpandTextMenu = booleanPreferencesKey(PreferKey.expandTextMenu)
         val ShowSelectMenuIcon = booleanPreferencesKey(PreferKey.showSelectMenuIcon)
@@ -739,6 +741,7 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.clickImgWay to clickImgWay,
     PreferKey.optimizeRender to optimizeRender,
     PreferKey.showFlingTuningPanel to showFlingTuningPanel,
+    PreferKey.flingNoChapterCross to flingNoChapterCross,
     PreferKey.disableReturnKey to disableReturnKey,
     PreferKey.expandTextMenu to expandTextMenu,
     PreferKey.showSelectMenuIcon to showSelectMenuIcon,
