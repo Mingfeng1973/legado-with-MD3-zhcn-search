@@ -180,9 +180,6 @@ import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -490,7 +487,6 @@ fun ReaderCanvasSurface(
     var selectionMenuVisible by remember { mutableStateOf(false) }
     var selectionLayoutRevision by remember { mutableLongStateOf(current.layoutRevision) }
     LaunchedEffect(
-        transitionMode,
         pages.previous?.id,
         pages.previous?.revision,
         pages.current.id,
@@ -500,10 +496,6 @@ fun ReaderCanvasSurface(
         pages.nextPlus?.id,
         pages.nextPlus?.revision,
     ) {
-        // ScrollPageStack below has its own window effect that warms draw data, text
-        // backgrounds and images. Running this paged-only prefetch as well duplicated every
-        // decode on each scroll crossing.
-        if (transitionMode == ReaderTransitionMode.SCROLL) return@LaunchedEffect
         // Paged modes do not compose the adjacent page until a gesture starts. Warm its images
         // while the window is idle so the first animation frame never falls back to placeholders.
         val prefetchSemaphore = Semaphore(2)
@@ -2324,60 +2316,35 @@ private fun ScrollPageStack(
         // 预热含下下页：跨页后新进入窗口的 next 页就是上一窗口的 nextPlus，绘制数据
         // 早已就绪。数据构建放 Default 线程——跨页帧主线程对页数据零构建，只有重绘
         // （对照 shutiao 的四页流预热；miss 时的 draw 期同步构建仍是兜底）。
-        // Each page builds its full draw data independently off the main thread. A page
-        // that was installed as the lightweight draw-time shell is upgraded; all upgrades
-        // are committed in one batch so a window crossing causes a single Canvas repaint.
-        coroutineScope {
-            // Start each page's full-data build on Default concurrently. Inline images
-            // start immediately too: they do not depend on the draw data and used to wait
-            // behind it, so an image-heavy page stayed gray long after the words appeared.
-            val dataJobs = windowPages.map { page ->
-                async {
-                    val existing = cache.peek(page)
-                    if (existing != null && existing.textDrawRunsReady) {
-                        null
-                    } else {
-                        page to withContext(Dispatchers.Default) { ScrollPageDrawData(page) }
-                    }
-                }
+        windowPages.forEach { page ->
+            val data = cache.peek(page)
+                ?: withContext(Dispatchers.Default) { ScrollPageDrawData(page) }
+                    .also { cache.put(page, it) }
+            val sources = data.textBackgrounds.map { it.image.source }.distinct()
+            val cachedSources = sources.mapNotNull { source ->
+                ReaderTextBackgroundLoader.cached(source)?.let { source to it }
+            }.toMap()
+            if (cachedSources.isNotEmpty()) data.textBackgroundRevision.intValue++
+            val loadedSources = withContext(Dispatchers.IO) {
+                sources.mapNotNull { source ->
+                    ReaderTextBackgroundLoader.load(source)?.let { source to it }
+                }.toMap()
             }
-            val imagePermits = Semaphore(2)
-            windowPages.forEach { page ->
-                page.elements.filterIsInstance<ReaderElement.Image>().forEach { element ->
-                    launch {
-                        imagePermits.withPermit {
-                            val cached = cachedImage(element)?.takeUnless(Bitmap::isRecycled)
-                            val known = pageImages[element]?.takeUnless(Bitmap::isRecycled)
-                            val bitmap = when {
-                                // 缓存里换成了新 generation（图片刷新）就以它为准
-                                cached != null && cached !== known -> cached
-                                // 已被字节 LRU 淘汰但组合态还握着：直接复用，不重新解码
-                                known != null -> known
-                                else -> loadImage(element)?.takeUnless(Bitmap::isRecycled)
-                            }
-                            if (bitmap != null && pageImages[element] !== bitmap) {
-                                pageImages = pageImages + (element to bitmap)
-                            }
-                        }
-                    }
+            if (loadedSources.isNotEmpty()) data.textBackgroundRevision.intValue++
+        }
+        windowPages.forEach { page ->
+            page.elements.filterIsInstance<ReaderElement.Image>().forEach { element ->
+                val cached = cachedImage(element)?.takeUnless(Bitmap::isRecycled)
+                val known = pageImages[element]?.takeUnless(Bitmap::isRecycled)
+                val bitmap = when {
+                    // 缓存里换成了新 generation（图片刷新）就以它为准
+                    cached != null && cached !== known -> cached
+                    // 已被字节 LRU 淘汰但组合态还握着：直接复用，不重新解码
+                    known != null -> known
+                    else -> loadImage(element)?.takeUnless(Bitmap::isRecycled)
                 }
-            }
-            val rebuilt = dataJobs.awaitAll().filterNotNull()
-            cache.putAll(rebuilt)
-            windowPages.forEach { page ->
-                launch {
-                    val data = cache.peek(page) ?: return@launch
-                    val sources = data.textBackgrounds.map { it.image.source }.distinct()
-                    val cachedSources = sources.mapNotNull { source ->
-                        ReaderTextBackgroundLoader.cached(source)?.let { source to it }
-                    }.toMap()
-                    if (cachedSources.isNotEmpty()) data.textBackgroundRevision.intValue++
-                    val loadedSources = withContext(Dispatchers.IO) {
-                        sources.mapNotNull { source ->
-                            ReaderTextBackgroundLoader.load(source)?.let { source to it }
-                        }.toMap()
-                    }
-                    if (loadedSources.isNotEmpty()) data.textBackgroundRevision.intValue++
+                if (bitmap != null && pageImages[element] !== bitmap) {
+                    pageImages = pageImages + (element to bitmap)
                 }
             }
         }
@@ -2388,9 +2355,6 @@ private fun ScrollPageStack(
             .graphicsLayer { translationY = offsetYState.floatValue },
     ) {
         redrawSignal.value
-        // Reading the cache revision (snapshot state) inside draw makes a background
-        // upgrade from shell to full draw data repaint this Canvas without recomposition.
-        cache.revision.intValue
         // draw 期快照读：页窗口（同步换窗的 pending）变化只重绘不重组；拖拽平移只更新
         // graphicsLayer 变换，draw 块不执行。相邻页的 y 是栈坐标，整画布随层平移偏移。
         val window = windowProvider()
@@ -2399,10 +2363,7 @@ private fun ScrollPageStack(
         val imagesForDraw = pageImages
         val activeSelection = selectionProvider()
         fun drawOne(page: ReaderPage, stackOffsetY: Float) {
-            // Never measure merged text runs on the UI thread from draw. A miss installs
-            // a lightweight shell (per-glyph drawing remains correct); the window effect
-            // upgrades it off-thread and the revision above repaints.
-            val data = cache.ensureForDraw(page)
+            val data = cache.ensure(page)
             val selectedBounds = if (activeSelection != null || page.searchStart != null) {
                 data.textElements
                     .filter {
