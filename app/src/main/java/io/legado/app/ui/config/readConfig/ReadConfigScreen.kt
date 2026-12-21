@@ -555,6 +555,17 @@ fun ReadConfigScreen(
                         )
                     }
 
+                    Setting(ReadSetting.FlingNoChapterCross) {
+                        SwitchSettingItem(
+                            title = stringResource(ReadSetting.FlingNoChapterCross.titleRes),
+                            description = stringResource(R.string.fling_no_chapter_cross_summary),
+                            checked = settings.flingNoChapterCross,
+                            onCheckedChange = {
+                                onIntent(ReadConfigIntent.FlingNoChapterCrossChanged(it))
+                            }
+                        )
+                    }
+
                     Setting(ReadSetting.ClickRegions) {
                         ClickableSettingItem(
                             title = stringResource(ReadSetting.ClickRegions.titleRes),
