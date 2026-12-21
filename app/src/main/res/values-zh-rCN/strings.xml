@@ -1681,6 +1681,8 @@
     <string name="font_weight_custom_description">自定义字重仅适用于可变字重的字体</string>
     <string name="keep_swipe_tip">继续滑动以加载下一章…</string>
     <string name="show_fling_tuning_panel">显示滑动参数调节按钮</string>
+    <string name="fling_no_chapter_cross">惯性滑动不跨章</string>
+    <string name="fling_no_chapter_cross_summary">惯性滑到章末时停在边界，拖动才能进入下一章</string>
     <string name="enable_optimize_render">启用绘制优化</string>
     <string name="ignore_battery_permission_rationale">阅读需要请求后台权限以保持服务正常运行，拒绝后不再弹出。如有需要可至高级设置中再次申请。</string>
     <string name="simulated_reading">模拟追读</string>
