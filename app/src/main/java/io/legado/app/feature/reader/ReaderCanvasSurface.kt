@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -114,6 +115,7 @@ import io.legado.app.feature.reader.core.gesture.ReaderMainAxisPolicy
 import io.legado.app.feature.reader.core.gesture.ReaderPageViewportLayout
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
+import io.legado.app.feature.reader.core.model.FlingTuning
 import io.legado.app.feature.reader.core.model.ReaderElement
 import io.legado.app.feature.reader.core.model.ReaderEmphasisUnderlineRun
 import io.legado.app.feature.reader.core.model.ReaderImageDrawLayout
@@ -257,6 +259,7 @@ fun ReaderCanvasSurface(
     onReaderInteraction: () -> Unit,
     configuredTouchSlopPx: Int,
     noAnimationScrollPage: Boolean,
+    flingNoChapterCross: Boolean = true,
     externalPageTurns: Flow<ReaderTurnDirection>,
     externalSelectionCancels: Flow<Unit>,
     externalSelectionExtensions: Flow<ReaderSelection>,
@@ -299,7 +302,24 @@ fun ReaderCanvasSurface(
     val edgeBrightnessSlopPx = with(edgeBrightnessDensity) { 20.dp.toPx() }
     val edgeBrightnessHud = remember { mutableStateOf<Int?>(null) }
     val hapticFeedback = LocalHapticFeedback.current
-    val scrollDecay = rememberSplineBasedDecay<Float>()
+    // 电子书默认走 v11 的原始速度 + 系统 spline；在调参浮窗里开启“启用到电子书”后
+    // 才使用 FlingTuning 保存的参数（PDF 一直使用这些参数）。
+    val tuningEnabled = FlingTuning.enabled
+    val tuningDecayMode = FlingTuning.decayMode
+    val tuningFriction = FlingTuning.frictionMultiplier
+    val tuningThreshold = FlingTuning.absVelocityThreshold
+    val exponentialSpec = remember(tuningFriction, tuningThreshold) {
+        exponentialDecay<Float>(
+            frictionMultiplier = tuningFriction,
+            absVelocityThreshold = tuningThreshold,
+        )
+    }
+    val splineSpec = rememberSplineBasedDecay<Float>()
+    val scrollDecay = if (tuningEnabled && tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL) {
+        exponentialSpec
+    } else splineSpec
+    // 手势协程从首次组合起常驻；面板改了参数后靠它每帧读最新的衰减 spec。
+    val latestScrollDecay by rememberUpdatedState(scrollDecay)
     var displayOffset by remember { mutableFloatStateOf(0f) }
     var transition by remember { mutableStateOf(ReaderPageTransition()) }
     // 换页分支的判定只依赖低频状态：`transition` 每帧都会因 `offsetPx` 变化而失效，
@@ -363,6 +383,7 @@ fun ReaderCanvasSurface(
     val latestTapAction by rememberUpdatedState(onTapAction)
     val latestReaderInteraction by rememberUpdatedState(onReaderInteraction)
     val latestNoAnimationScrollPage by rememberUpdatedState(noAnimationScrollPage)
+    val latestFlingNoChapterCross by rememberUpdatedState(flingNoChapterCross)
     // 手势协程长驻，速度挡位必须现读，否则改挡后要等下次重组/手势重启才生效。
     val latestPageTurnSpeed by rememberUpdatedState(pageTurnSpeed)
     var bookmarkOffset by remember { mutableFloatStateOf(0f) }
@@ -1687,30 +1708,41 @@ fun ReaderCanvasSurface(
                     if (scrollHitBoundary == null) {
                         // 触边界已在拖拽期间把偏移钳住，松手不再启动 fling（也不提示，
                         // 见 [reportScrollBoundary]）。
-                        val velocity = if (released) velocityTracker.calculateVelocity().y else 0f
+                        val rawVelocity = if (released) velocityTracker.calculateVelocity().y else 0f
+                        val velocity = if (FlingTuning.enabled &&
+                            rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f
+                        ) {
+                            val magnitude = FlingTuning.tunedSpeed(kotlin.math.abs(rawVelocity))
+                            if (rawVelocity < 0f) -magnitude else magnitude
+                        } else rawVelocity
                         pageMotionJob = animationScope.launch {
                             scrollMotionActive = true
                             try {
                                 var lastValue = 0f
-                                Animatable(0f).animateDecay(velocity, scrollDecay) {
+                                Animatable(0f).animateDecay(velocity, latestScrollDecay) {
                                     val delta = value - lastValue
                                     lastValue = value
                                     val window = currentPageWindow()
                                     val page = window.current ?: return@animateDecay
+                                    val blockChapterCross = latestFlingNoChapterCross
+                                    val canTurnPrevious = if (blockChapterCross) {
+                                        window.previous?.id?.chapterIndex == page.id.chapterIndex
+                                    } else {
+                                        ReaderPageNavigator.canTurnPrevious(window, latestHasPreviousChapter())
+                                    }
+                                    val canTurnNext = if (blockChapterCross) {
+                                        window.next?.id?.chapterIndex == page.id.chapterIndex
+                                    } else {
+                                        ReaderPageNavigator.canTurnNext(window, latestHasNextChapter())
+                                    }
                                     val result = ReaderScrollPolicy.apply(
                                         scrollOffset,
                                         delta,
                                         window.previous?.scrollExtentPx ?: 0f,
                                         page.scrollExtentPx,
                                         page.scrollViewportExtentPx(),
-                                        ReaderPageNavigator.canTurnPrevious(
-                                            window,
-                                            latestHasPreviousChapter(),
-                                        ),
-                                        ReaderPageNavigator.canTurnNext(
-                                            window,
-                                            latestHasNextChapter(),
-                                        ),
+                                        canTurnPrevious,
+                                        canTurnNext,
                                     )
                                     applyScrollResult(result, window)
                                     if (result.hitBoundary) throw ReaderScrollBoundaryReached()
