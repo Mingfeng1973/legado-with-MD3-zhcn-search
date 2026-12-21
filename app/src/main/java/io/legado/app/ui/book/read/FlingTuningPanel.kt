@@ -53,6 +53,7 @@ fun FlingTuningPanel() {
     var decayDraft by remember { mutableIntStateOf(FlingTuning.decayMode) }
     var frictionDraft by remember { mutableFloatStateOf(FlingTuning.frictionMultiplier) }
     var thresholdDraft by remember { mutableFloatStateOf(FlingTuning.absVelocityThreshold) }
+    var enabledDraft by remember { mutableStateOf(FlingTuning.enabled) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val maxWidth = constraints.maxWidth.toFloat()
         val maxHeight = constraints.maxHeight.toFloat()
@@ -82,6 +83,32 @@ fun FlingTuningPanel() {
                         modifier = Modifier.clickable { expanded = false }.padding(6.dp),
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppText("启用到电子书", color = Color(0xFF2A2A2A), fontSize = 12.sp)
+                    Box(Modifier.weight(1f))
+                    AppText(
+                        if (enabledDraft) "已开启" else "关闭（v11 手感）",
+                        color = Color(0xFF2F6FA3),
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clickable {
+                                val next = !enabledDraft
+                                enabledDraft = next
+                                FlingTuning.enabled = next
+                            }
+                            .padding(4.dp),
+                    )
+                }
+                AppText(
+                    "PDF 始终使用下面参数；电子书仅在开启时使用",
+                    color = Color(0xFF6B6B6B),
+                    fontSize = 10.sp,
+                )
                 ParameterSlider(
                     label = "初速度倍率",
                     value = gainDraft,
