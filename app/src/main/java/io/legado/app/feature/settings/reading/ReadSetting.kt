@@ -66,6 +66,8 @@ enum class ReadSetting(
     ImageClick("reading.image_click", R.string.click_image_way, ReadSettingSection.Other),
     OptimizeRender("reading.optimize_render", R.string.enable_optimize_render, ReadSettingSection.Other),
     ShowFlingTuningPanel("reading.show_fling_tuning", R.string.show_fling_tuning_panel, ReadSettingSection.Other),
+    FlingNoChapterCross("reading.fling_no_chapter_cross", R.string.fling_no_chapter_cross, ReadSettingSection.Other,
+        R.string.fling_no_chapter_cross_summary),
     ClickRegions("reading.click_regions", R.string.click_regional_config, ReadSettingSection.Other,
         keywordsRes = R.string.settings_search_touch_keywords),
     DisableBack("reading.disable_back", R.string.disable_return_key, ReadSettingSection.Other),
