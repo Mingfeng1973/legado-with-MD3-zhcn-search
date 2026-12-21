@@ -12,7 +12,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -163,7 +162,6 @@ import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
 import io.legado.app.feature.reader.core.transition.ReaderProgrammaticTurnPolicy
 import io.legado.app.feature.reader.core.transition.ReaderScrollCrossing
 import io.legado.app.feature.reader.core.transition.ReaderScrollPolicy
-import io.legado.app.feature.reader.core.model.FlingTuning
 import io.legado.app.feature.reader.core.transition.ReaderScrollResult
 import io.legado.app.feature.reader.core.transition.ReaderTransitionDecision
 import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
@@ -301,23 +299,7 @@ fun ReaderCanvasSurface(
     val edgeBrightnessSlopPx = with(edgeBrightnessDensity) { 20.dp.toPx() }
     val edgeBrightnessHud = remember { mutableStateOf<Int?>(null) }
     val hapticFeedback = LocalHapticFeedback.current
-    // Test panel selects the decay family and its friction; the chosen spec is
-    // used by scroll drag releases immediately (rebuild only when tuning changes).
-    val tuningDecayMode = FlingTuning.decayMode
-    val tuningFriction = FlingTuning.frictionMultiplier
-    val tuningThreshold = FlingTuning.absVelocityThreshold
-    val exponentialSpec = remember(tuningFriction, tuningThreshold) {
-        exponentialDecay<Float>(
-            frictionMultiplier = tuningFriction,
-            absVelocityThreshold = tuningThreshold,
-        )
-    }
-    val splineSpec = rememberSplineBasedDecay<Float>()
-    val scrollDecay = if (tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL) {
-        exponentialSpec
-    } else splineSpec
-    // 手势协程从首次组合起常驻；用户/面板改了衰减参数后只有让它每帧读最新 spec 才立即生效。
-    val latestScrollDecay by rememberUpdatedState(scrollDecay)
+    val scrollDecay = rememberSplineBasedDecay<Float>()
     var displayOffset by remember { mutableFloatStateOf(0f) }
     var transition by remember { mutableStateOf(ReaderPageTransition()) }
     // 换页分支的判定只依赖低频状态：`transition` 每帧都会因 `offsetPx` 变化而失效，
@@ -770,9 +752,7 @@ fun ReaderCanvasSurface(
         scrollOwnCrossing = true
         pendingPageBase = latestHostPages
         pendingPageWindow = newWindow
-        // New-window draw data is warmed by ScrollPageStack's window effect. Keeping a
-        // second pre-build here duplicated work: the stack effect owns the cache and the
-        // draw-time lightweight fallback means the crossing frame never waits for it.
+        // New-window draw data is warmed by ScrollPageStack's window effect.
     }
 
     /**
@@ -1707,18 +1687,12 @@ fun ReaderCanvasSurface(
                     if (scrollHitBoundary == null) {
                         // 触边界已在拖拽期间把偏移钳住，松手不再启动 fling（也不提示，
                         // 见 [reportScrollBoundary]）。
-                        val rawVelocity = if (released) velocityTracker.calculateVelocity().y else 0f
-                        // Match the PDF canvas feel: a light flick still coasts and
-                        // decelerates over a longer tail instead of dying at lift.
-                        val velocity = if (rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f) {
-                            val magnitude = FlingTuning.tunedSpeed(kotlin.math.abs(rawVelocity))
-                            if (rawVelocity < 0f) -magnitude else magnitude
-                        } else 0f
+                        val velocity = if (released) velocityTracker.calculateVelocity().y else 0f
                         pageMotionJob = animationScope.launch {
                             scrollMotionActive = true
                             try {
                                 var lastValue = 0f
-                                Animatable(0f).animateDecay(velocity, latestScrollDecay) {
+                                Animatable(0f).animateDecay(velocity, scrollDecay) {
                                     val delta = value - lastValue
                                     lastValue = value
                                     val window = currentPageWindow()
