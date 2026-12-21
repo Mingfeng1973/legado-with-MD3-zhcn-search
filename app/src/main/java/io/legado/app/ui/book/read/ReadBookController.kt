@@ -1574,14 +1574,6 @@ class ReadBookController(
         scheduleAdjacentReaderChapterPagination(chapters, current, width, height, padding, style)
     }
 
-    private fun isHeapPressureHigh(): Boolean {
-        val runtime = Runtime.getRuntime()
-        val max = runtime.maxMemory()
-        if (max <= 0L) return false
-        val used = runtime.totalMemory() - runtime.freeMemory()
-        return used > max * 0.8
-    }
-
     /** 回收已经离开窗口的章任务：对照旧 `loadContent` 的 `else -> textChapter.cancelLayout()`。 */
     private fun recycleReaderChapterPaginationJobs() {
         val visible = ReadBook.readerChapterWindowRange
@@ -1701,9 +1693,6 @@ class ReadBookController(
                     !isReaderChapterPaginationRunning(candidate)
         }
         if (missing.isEmpty()) return
-        // 堆接近上限时不再预排邻章：当前章页表、图片缓存和注释抽屉都还在占用内存，
-        // 邻章整批页会成倍放大峰值，曾导致大章节阅读在分页阶段 OOM。
-        if (isHeapPressureHigh()) return
         val paginationGeneration = ReadBook.readerPaginationGeneration
         missing.forEach { candidate ->
             startReaderChapterPagination(
@@ -1888,8 +1877,6 @@ class ReadBookController(
             }
             val previousPageId = directReaderPageIndex
                 ?.let { directReaderPages.getOrNull(it)?.id }
-            val displayedChapter = directReaderPageIndex
-                ?.let { directReaderPages.getOrNull(it)?.id?.chapterIndex }
             val previousPages = directReaderPages.associateBy { it.id }
             // 每个任务只负责自己那一章：其它章的页原样保留。旧 View 各章的 `TextChapter.textPages`
             // 也是各自独立累积的，一章重排不会牵动别章的页，因此这里不需要"整窗重建"分支。
@@ -1901,13 +1888,8 @@ class ReadBookController(
                     page.copy(layoutRevision = previous.layoutRevision)
                 } ?: page
             }
-            directReaderPages = ReaderPageNavigator.retainChapterWindow(
-                (retainedPages + replacementPages)
-                    .sortedWith(compareBy({ it.id.chapterIndex }, { it.id.pageIndex })),
-                ReadBook.durChapterIndex,
-                displayedChapter,
-                forwardChapterCount = ReadBook.readerForwardChapterCount,
-            )
+            directReaderPages = (retainedPages + replacementPages)
+                .sortedWith(compareBy({ it.id.chapterIndex }, { it.id.pageIndex }))
             if (replacementChapterIndexes.isNotEmpty()) {
                 paginatedChapterIdentities[chapterIndex] = chapter.layoutIdentity()
             }
