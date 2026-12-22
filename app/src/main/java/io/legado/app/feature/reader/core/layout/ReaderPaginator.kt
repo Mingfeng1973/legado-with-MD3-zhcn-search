@@ -1128,11 +1128,16 @@ internal class ReaderPaginationSession(
         } else contentCoveredExtentPx
         // 只有整章内容都不足一屏时才补白凑满一屏；正常章节的末页仍是
         // “内容高度 + 20dp”，否则每章末尾都会凭空多出一屏空白。
-        val previousPagesExtentPx = (0 until pageIndex).sumOf { index ->
+        var previousPagesExtentPx = 0f
+        for (index in 0 until pageIndex) {
             val covered = pageExtents[index]
             val fullViewportPage = config.singleImageStyle &&
                     pages[index].any { it !is ReaderElement.Image }
-            if (fullViewportPage) maxOf(covered, viewportExtentPx) else covered
+            previousPagesExtentPx += if (fullViewportPage) {
+                maxOf(covered, viewportExtentPx)
+            } else {
+                covered
+            }
         }
         val totalChapterExtentPx = previousPagesExtentPx + pageExtentPx
         val stackedExtentPx = when {
