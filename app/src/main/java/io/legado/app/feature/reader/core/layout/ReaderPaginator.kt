@@ -73,11 +73,10 @@ data class ReaderPaginationConfig(
     /** 多角色分配渲染选项（默认关闭：不产生胶囊、零额外开销）。 */
     val castOptions: ReaderCastOptions = ReaderCastOptions.Disabled,
     /**
-     * 连续滚动模式下，每章末页至少按一屏内容区高度堆叠（不足部分补白）。
+     * 连续滚动模式下，只有整章内容不足一屏时才把末页补到一屏。
      *
-     * 静读天下式章节转场要求章末边界落在屏幕下边缘：惯性滑到章末时停在边界，
-     * 拖动越过一小段阻力即可进入下一章。旧行为让残页保持自身高度、下一章紧贴残页
-     * 之后出现，章界位置会落在屏幕中间，既不是屏幕边缘也很难用惯性定位。
+     * 正常章节末页保持自身高度（上一页自然铺满屏幕上半部分），不再每章末尾
+     * 都凭空多出一屏空白；只有单页/极短章节才需要补白凑满一屏。
      */
     val fillLastPageToViewport: Boolean = false,
 ) {
@@ -1112,28 +1111,36 @@ internal class ReaderPaginationSession(
         // `ContentTextView.drawPage`（下一页画在 `相对偏移 + textPage.height`）与
         // `TextChapterLayout`（正文页 `textPage.height = durY`）。默认章末页只额外加
         // [chapterEndPaddingPx]（旧 `height = durY + 20dp`）；开启
-        // [fillLastPageToViewport] 后末页至少占一屏（不足部分补白），让章末边界落在
-        // 屏幕下边缘，方便惯性停在边界、拖动越过阻力切换章节。
+        // [fillLastPageToViewport] 后只有整章不足一屏时才补白凑满一屏。
         // 只有提示页才按可见高度收口（旧 `TextPage.format` 的 `isMsgPage`），那条路径
         // 在 `ReadBookController` 的占位页上，不经过这里。
         // 卷名/空正文章整页标题的垂直居中位移必须计入覆盖高度（[centeredPageShiftPx]），
         // 否则下一章正文会压在本页卷名上。
         val contentCoveredExtentPx = pageExtents[pageIndex] + centeredPageShiftPx
+        val viewportExtentPx = (config.contentBottomPx - config.paddingTopPx).coerceAtLeast(0f)
         // 单图样式的正文页恒为一屏：旧 `setTypeText` 逐行收口到 `visibleHeight`，
         // 保证一屏一页；纯图片页沿用排版游标（`setTypeImage` 只把 durY 移到竖直居中位置，
         // 不做收口），所以按「本页是否含文本/分隔等内容」区分，而不是整章一律收口。
         val isFullViewportPage = config.singleImageStyle &&
                 pageElements.any { it !is ReaderElement.Image }
         val pageExtentPx = if (isFullViewportPage) {
-            maxOf(contentCoveredExtentPx, config.contentBottomPx - config.paddingTopPx)
+            maxOf(contentCoveredExtentPx, viewportExtentPx)
         } else contentCoveredExtentPx
+        // 只有整章内容都不足一屏时才补白凑满一屏；正常章节的末页仍是
+        // “内容高度 + 20dp”，否则每章末尾都会凭空多出一屏空白。
+        val previousPagesExtentPx = (0 until pageIndex).sumOf { index ->
+            val covered = pageExtents[index]
+            val fullViewportPage = config.singleImageStyle &&
+                    pages[index].any { it !is ReaderElement.Image }
+            if (fullViewportPage) maxOf(covered, viewportExtentPx) else covered
+        }
+        val totalChapterExtentPx = previousPagesExtentPx + pageExtentPx
         val stackedExtentPx = when {
             !config.continuousScroll -> pageExtents[pageIndex]
-            isLastPage -> if (config.fillLastPageToViewport) {
-                maxOf(
-                    pageExtentPx,
-                    (config.contentBottomPx - config.paddingTopPx).coerceAtLeast(0f),
-                )
+            isLastPage -> if (config.fillLastPageToViewport &&
+                totalChapterExtentPx < viewportExtentPx
+            ) {
+                pageExtentPx + (viewportExtentPx - totalChapterExtentPx)
             } else {
                 pageExtentPx + config.chapterEndPaddingPx
             }
