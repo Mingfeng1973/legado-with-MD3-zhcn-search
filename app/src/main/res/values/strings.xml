@@ -1742,7 +1742,7 @@
     <string name="keep_swipe_tip">Keep swiping to load the next chapter…</string>
     <string name="show_fling_tuning_panel">显示滑动参数调节按钮</string>
     <string name="fling_no_chapter_cross">Chapter edge resistance</string>
-    <string name="fling_no_chapter_cross_summary">When on, chapter ends are padded to a full screen and inertial scroll stops at the boundary; drag past the edge resistance to switch chapters. When off, v11 continuous scrolling is restored with no chapter-end padding.</string>
+    <string name="fling_no_chapter_cross_summary">When on, only chapters shorter than one screen are padded to fill a page; dragging at a chapter end stretches like a rubber band and switches chapters only after release past the resistance. When off, v11 continuous scrolling is restored.</string>
     <string name="enable_optimize_render">Enable Render Optimization</string>
     <string name="ignore_battery_permission_rationale">Reading requires requesting background permission to keep the service running properly</string>
     <string name="simulated_reading">Simulated Reading</string>
