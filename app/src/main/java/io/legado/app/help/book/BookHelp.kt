@@ -536,6 +536,19 @@ object BookHelp {
         }
     }
 
+    /**
+     * 整书图片预览：按章节顺序收集当前可读到的章节正文图片，去重保序。
+     * 在线书尚未缓存的章节正文 getContent 会返回 null，这里不额外触发网络下载。
+     */
+    suspend fun collectBookImages(book: Book): List<String> = withContext(IO) {
+        val sources = LinkedHashSet<String>()
+        for (chapter in appDb.bookChapterDao.getChapterList(book.bookUrl)) {
+            val content = getContent(book, chapter) ?: continue
+            flowImages(chapter, content).collect { sources.add(it) }
+        }
+        sources.toList()
+    }
+
     fun countImagesInContent(bookChapter: BookChapter, content: String): Int {
         var count = 0
         for (m in AppPattern.imgPattern.findAll(content)) {
