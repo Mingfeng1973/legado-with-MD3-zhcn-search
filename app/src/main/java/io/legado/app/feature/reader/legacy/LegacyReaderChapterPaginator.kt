@@ -148,6 +148,11 @@ object LegacyReaderChapterPaginator {
         textFullJustify: Boolean = ReadBookConfig.textFullJustify,
         headerExtentPx: Float = LegacyReaderPageDecorationFactory.headerExtentPx(),
         footerExtentPx: Float = LegacyReaderPageDecorationFactory.footerExtentPx(),
+        /**
+         * 章末阻力开关（ReadSettings.flingNoChapterCross）。关闭时恢复 v11 的连续滚动布局：
+         * 章末页不再补白到一屏，跨章仍由 ReaderScrollPolicy 连续折算。
+         */
+        fillLastPageToViewport: Boolean = true,
     ): LegacyReaderChapterPaginationResult {
         if (viewportWidthPx <= 0 || viewportHeightPx <= 0) {
             return LegacyReaderChapterPaginationResult.Unsupported("viewport")
@@ -292,7 +297,7 @@ object LegacyReaderChapterPaginator {
             continuousScroll = paginationStyle.isScroll,
             singleImageStyle = singleImage,
             chapterEndPaddingPx = CHAPTER_END_PADDING_DP.dpToPx(),
-            fillLastPageToViewport = paginationStyle.isScroll && !book.isPdf,
+            fillLastPageToViewport = fillLastPageToViewport && paginationStyle.isScroll && !book.isPdf,
             inlineImagesPreserveScrollLine = imageLayoutMode == ReaderImageLayoutMode.INLINE,
             textBottomJustify = paginationStyle.textBottomJustify,
             pageUnderline = paginationStyle.pageUnderline,
