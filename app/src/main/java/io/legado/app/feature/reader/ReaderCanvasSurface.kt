@@ -462,6 +462,15 @@ fun ReaderCanvasSurface(
     // 滚动跨页折算标志：applyScrollResult 完成一次同步换窗后置位，由 current.id
     // 效应消费——据此区分"自己跨页"与"外部换窗"，后者才把滚动偏移归零。
     var scrollOwnCrossing by remember { mutableStateOf(false) }
+    // 章末/章首阻力越过后的章节滑入动画状态：窗口已先切到相邻章节，动画只把 scrollOffset
+    // 收回合法位置。手势中断时按目标位置落定，避免停在半截偏移上。
+    var chapterSnapActive by remember { mutableStateOf(false) }
+    var chapterSnapTargetOffset by remember { mutableFloatStateOf(0f) }
+    // 切到的邻章还是占位页时记录来向：真实页替换占位页后，倒退进入的章节要落到末页。
+    var chapterSnapDirection by remember { mutableStateOf<ReaderTurnDirection?>(null) }
+    var chapterSnapPlaceholderChapter by remember { mutableStateOf<Int?>(null) }
+    var chapterResistReturnActive by remember { mutableStateOf(false) }
+    var chapterResistReturnTargetOffset by remember { mutableFloatStateOf(0f) }
     // 正文跨章时先发布“加载中”占位页，后台分页完成后再用真实页替换它。这一步不是
     // 用户主动跳页，不能像目录/进度跳转那样把滚动偏移归零；记录上一次当前页是否为
     // 占位页及其章节，供 current 效应识别这次占位页→真实页交接。
@@ -777,6 +786,87 @@ fun ReaderCanvasSurface(
     }
 
     /**
+     * 章边界阻力越过后的章节转场：先同步切到相邻章节，再把新页从屏幕边缘滑回合法位置。
+     *
+     * 向下读（NEXT）：下一章首页从屏幕底部滑到顶部；
+     * 向上读（PREVIOUS）：上一章末页从屏幕顶部滑入，最后在底部对齐。
+     * 这样拖动只需越过一小段阻力，不用把整页拖出屏幕。
+     */
+    fun startScrollChapterSnap(
+        direction: ReaderTurnDirection,
+        rawOverscrollPx: Float,
+        animate: Boolean,
+    ) {
+        val window = currentPageWindow()
+        val page = window.current ?: return
+        val viewport = page.scrollViewportExtentPx()
+        val isNext = direction == ReaderTurnDirection.NEXT
+        val boundaryOffset = if (isNext) {
+            minOf(0f, viewport - page.scrollExtentPx)
+        } else {
+            0f
+        }
+        val newWindow = if (isNext) latestNextPage() else latestPreviousPage()
+        if (newWindow == null) {
+            // 邻章暂时不能翻（如流式章节还没排完）：退回章边界即可。
+            scrollOffset = boundaryOffset
+            return
+        }
+        if (newWindow.current?.id == page.id) {
+            scrollOffset = boundaryOffset
+            return
+        }
+        // 邻章还没分页时会先切到"加载中"占位页；真实页落地后按来向重新对齐到章首/章末。
+        val placeholder = newWindow.current?.takeIf { it.isPlaceholder }
+        chapterSnapDirection = placeholder?.let { direction }
+        chapterSnapPlaceholderChapter = placeholder?.id?.chapterIndex
+        val visual = rawOverscrollPx * CHAPTER_BOUNDARY_RESISTANCE
+        val oldPreviousExtent = window.previous?.scrollExtentPx ?: 0f
+        val newCurrentExtent = newWindow.current?.scrollExtentPx ?: oldPreviousExtent
+        val startOffset = if (isNext) {
+            boundaryOffset - visual + page.scrollExtentPx
+        } else {
+            visual - oldPreviousExtent
+        }
+        val targetOffset = if (isNext) {
+            0f
+        } else {
+            minOf(0f, viewport - newCurrentExtent)
+        }
+        chapterSnapActive = true
+        chapterSnapTargetOffset = targetOffset
+        chapterResistReturnActive = false
+        scrollOwnCrossing = true
+        scrollOffset = startOffset
+        pendingPageBase = latestHostPages
+        pendingPageWindow = newWindow
+        pageMotionJob?.cancel()
+        if (!animate) {
+            scrollOffset = targetOffset
+            chapterSnapActive = false
+            return
+        }
+        pageMotionJob = animationScope.launch {
+            scrollMotionActive = true
+            var completed = false
+            try {
+                Animatable(startOffset).animateTo(
+                    targetOffset,
+                    tween(
+                        durationMillis = CHAPTER_BOUNDARY_SNAP_MILLIS,
+                        easing = FastOutSlowInEasing,
+                    ),
+                ) { scrollOffset = value }
+                completed = true
+            } finally {
+                if (!completed && chapterSnapActive) scrollOffset = targetOffset
+                scrollMotionActive = false
+                chapterSnapActive = false
+            }
+        }
+    }
+
+    /**
      * 滚动路径触边界一律静默。
      *
      * 旧 View 的 `ScrollPageDelegate` 触边界时只把偏移钳回边界并重绘，没有任何提示；
@@ -790,6 +880,25 @@ fun ReaderCanvasSurface(
     fun tapScrollPage(direction: ReaderTurnDirection) {
         val window = currentPageWindow()
         val page = window.current ?: return
+        val viewport = page.scrollViewportExtentPx()
+        val boundaryOffset = minOf(0f, viewport - page.scrollExtentPx)
+        val atChapterEnd = window.next?.id?.chapterIndex != page.id.chapterIndex
+        val atChapterStart = window.previous?.id?.chapterIndex != page.id.chapterIndex
+        val noAnimation = !ReaderGestureSettingsPolicy.animatesScrollPage(latestNoAnimationScrollPage)
+        if (direction == ReaderTurnDirection.NEXT && atChapterEnd &&
+            scrollOffset <= boundaryOffset + 0.01f && latestHasNextChapter()
+        ) {
+            pageMotionJob?.cancel()
+            startScrollChapterSnap(direction, 0f, animate = !noAnimation)
+            return
+        }
+        if (direction == ReaderTurnDirection.PREVIOUS && atChapterStart &&
+            scrollOffset >= -0.01f && latestHasPreviousChapter()
+        ) {
+            pageMotionJob?.cancel()
+            startScrollChapterSnap(direction, 0f, animate = !noAnimation)
+            return
+        }
         // “保留一行”步距基于连续相邻页合成内容：短页叠加时，下下页的行也可能已露出。
         val distance = ReaderScrollPolicy.pageStep(
             page = page,
@@ -800,7 +909,7 @@ fun ReaderCanvasSurface(
             nextPlus = window.nextPlus,
         )
         pageMotionJob?.cancel()
-        if (!ReaderGestureSettingsPolicy.animatesScrollPage(latestNoAnimationScrollPage)) {
+        if (noAnimation) {
             val window = currentPageWindow()
             val currentPage = window.current ?: return
             val result = ReaderScrollPolicy.apply(
@@ -965,18 +1074,44 @@ fun ReaderCanvasSurface(
             wasPlaceholder &&
             !current.isPlaceholder &&
             previousChapter == current.id.chapterIndex
-        if (transitionMode != ReaderTransitionMode.SCROLL ||
-            (!ownCrossing && !placeholderHandoff)
+        val waitingForPlaceholder = transitionMode == ReaderTransitionMode.SCROLL &&
+            current.isPlaceholder &&
+            chapterSnapDirection != null &&
+            current.id.chapterIndex == chapterSnapPlaceholderChapter
+        if (transitionMode != ReaderTransitionMode.SCROLL) {
+            scrollOffset = 0f
+        } else if (!ownCrossing && !placeholderHandoff &&
+            !chapterSnapActive && !chapterResistReturnActive
         ) {
             scrollOffset = 0f
         } else if (placeholderHandoff) {
-            val window = currentPageWindow()
-            val minOffset = if (window.next != null) {
-                -current.scrollExtentPx
-            } else {
-                minOf(0f, current.scrollViewportExtentPx() - current.scrollExtentPx)
+            when (chapterSnapDirection) {
+                ReaderTurnDirection.PREVIOUS -> {
+                    // 倒退进入的邻章先用占位页承接；真实末页落地后直接回到章末。
+                    pageMotionJob?.cancel()
+                    chapterSnapActive = false
+                    scrollOffset = minOf(
+                        0f,
+                        current.scrollViewportExtentPx() - current.scrollExtentPx,
+                    )
+                }
+                ReaderTurnDirection.NEXT -> {
+                    if (!chapterSnapActive) scrollOffset = 0f
+                }
+                null -> if (!chapterSnapActive) {
+                    val window = currentPageWindow()
+                    val minOffset = if (window.next != null) {
+                        -current.scrollExtentPx
+                    } else {
+                        minOf(0f, current.scrollViewportExtentPx() - current.scrollExtentPx)
+                    }
+                    scrollOffset = scrollOffset.coerceIn(minOffset, 0f)
+                }
             }
-            scrollOffset = scrollOffset.coerceIn(minOffset, 0f)
+        }
+        if (!waitingForPlaceholder) {
+            chapterSnapDirection = null
+            chapterSnapPlaceholderChapter = null
         }
         if (pendingTurnOrigin != null && pendingTurnOrigin != current.id) {
             pageMotionJob?.cancel()
@@ -1136,6 +1271,15 @@ fun ReaderCanvasSurface(
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 latestReaderInteraction()
+                // 章节滑入/章边界回弹被新手势打断时，直接落定到目标偏移，避免停在半截。
+                if (chapterSnapActive) {
+                    scrollOffset = chapterSnapTargetOffset
+                    chapterSnapActive = false
+                }
+                if (chapterResistReturnActive) {
+                    scrollOffset = chapterResistReturnTargetOffset
+                    chapterResistReturnActive = false
+                }
                 pageMotionJob?.cancel()
                 curlRevealJob?.cancel()
                 curlRevealProgress = 1f
@@ -1176,6 +1320,9 @@ fun ReaderCanvasSurface(
                 var bookmarkReleased = false
                 var scrollDrag = false
                 var scrollHitBoundary: ReaderTurnDirection? = null
+                // 章末/章首阻力：当前越过章节边界的原始拖动量与方向。
+                var scrollChapterResistDirection: ReaderTurnDirection? = null
+                var scrollChapterResistRawPx = 0f
                 var movedPastSlop = false
                 var longPressed = false
                 var selectionDragState = ReaderSelectionDragState()
@@ -1611,28 +1758,158 @@ fun ReaderCanvasSurface(
                             }
                             change.consume()
                         } else if (scrollDrag) {
-                            val window = currentPageWindow()
-                            val page = window.current
-                            if (page != null) {
-                                val result = ReaderScrollPolicy.apply(
-                                    scrollOffset,
-                                    moveDelta.y,
-                                    window.previous?.scrollExtentPx ?: 0f,
-                                    page.scrollExtentPx,
-                                    page.scrollViewportExtentPx(),
-                                    ReaderPageNavigator.canTurnPrevious(
-                                        window,
-                                        latestHasPreviousChapter(),
-                                    ),
-                                    ReaderPageNavigator.canTurnNext(window, latestHasNextChapter())
-                                )
-                                applyScrollResult(result, window)
-                                if (result.hitBoundary) {
-                                    scrollHitBoundary = if (moveDelta.y > 0f) {
-                                        ReaderTurnDirection.PREVIOUS
-                                    } else {
-                                        ReaderTurnDirection.NEXT
+                            if (chapterSnapActive) {
+                                change.consume()
+                            } else {
+                                var delta = moveDelta.y
+                                var guard = 0
+                                while (delta != 0f && guard < 2) {
+                                    guard++
+                                    val window = currentPageWindow()
+                                    val page = window.current
+                                    if (page == null) break
+                                    val viewport = page.scrollViewportExtentPx()
+                                    val boundaryOffset = minOf(0f, viewport - page.scrollExtentPx)
+                                    val atChapterEnd = window.next?.id?.chapterIndex != page.id.chapterIndex
+                                    val atChapterStart = window.previous?.id?.chapterIndex != page.id.chapterIndex
+                                    val hasNextChapter = latestHasNextChapter()
+                                    val hasPreviousChapter = latestHasPreviousChapter()
+
+                                    val resistDirection = scrollChapterResistDirection
+                                    if (resistDirection != null) {
+                                        val boundary = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                            boundaryOffset
+                                        } else {
+                                            0f
+                                        }
+                                        val signed = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                            -delta
+                                        } else {
+                                            delta
+                                        }
+                                        val raw = scrollChapterResistRawPx + signed
+                                        if (raw > 0f) {
+                                            scrollOffset = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                                boundary - raw * CHAPTER_BOUNDARY_RESISTANCE
+                                            } else {
+                                                boundary + raw * CHAPTER_BOUNDARY_RESISTANCE
+                                            }
+                                            if (raw >= CHAPTER_BOUNDARY_SWITCH_DP * density) {
+                                                scrollChapterResistDirection = null
+                                                scrollChapterResistRawPx = 0f
+                                                scrollHitBoundary = resistDirection
+                                                startScrollChapterSnap(resistDirection, raw, animate = true)
+                                            } else {
+                                                scrollChapterResistRawPx = raw
+                                            }
+                                            delta = 0f
+                                            break
+                                        } else {
+                                            // 反向拖回：先抵消阻力，剩余位移继续正常滚动。
+                                            val leftover = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                                -raw
+                                            } else {
+                                                raw
+                                            }
+                                            scrollChapterResistDirection = null
+                                            scrollChapterResistRawPx = 0f
+                                            scrollOffset = boundary
+                                            delta = leftover
+                                            continue
+                                        }
                                     }
+
+                                    // 章边界不直接穿越，留给上面的阻力手势；章内跨页照常连续滚动。
+                                    val canTurnPrevious = if (atChapterStart) {
+                                        false
+                                    } else {
+                                        ReaderPageNavigator.canTurnPrevious(window, hasPreviousChapter)
+                                    }
+                                    val canTurnNext = if (atChapterEnd) {
+                                        false
+                                    } else {
+                                        ReaderPageNavigator.canTurnNext(window, hasNextChapter)
+                                    }
+                                    val result = ReaderScrollPolicy.apply(
+                                        scrollOffset,
+                                        delta,
+                                        window.previous?.scrollExtentPx ?: 0f,
+                                        page.scrollExtentPx,
+                                        viewport,
+                                        canTurnPrevious,
+                                        canTurnNext,
+                                    )
+                                    if (result.hitBoundary) {
+                                        val direction = if (delta > 0f) {
+                                            ReaderTurnDirection.PREVIOUS
+                                        } else {
+                                            ReaderTurnDirection.NEXT
+                                        }
+                                        val neighbor = if (direction == ReaderTurnDirection.NEXT) {
+                                            hasNextChapter
+                                        } else {
+                                            hasPreviousChapter
+                                        }
+                                        val atBoundary = if (direction == ReaderTurnDirection.NEXT) {
+                                            atChapterEnd
+                                        } else {
+                                            atChapterStart
+                                        }
+                                        if (neighbor && atBoundary) {
+                                            val boundary = if (direction == ReaderTurnDirection.NEXT) {
+                                                boundaryOffset
+                                            } else {
+                                                0f
+                                            }
+                                            val currentOver = if (direction == ReaderTurnDirection.NEXT) {
+                                                boundary - scrollOffset
+                                            } else {
+                                                scrollOffset - boundary
+                                            }
+                                            val proposed = scrollOffset + delta
+                                            val proposedOver = if (direction == ReaderTurnDirection.NEXT) {
+                                                boundary - proposed
+                                            } else {
+                                                proposed - boundary
+                                            }
+                                            val currentRaw = currentOver.coerceAtLeast(0f) /
+                                                    CHAPTER_BOUNDARY_RESISTANCE
+                                            val addedRaw = if (currentOver > 0f) {
+                                                if (direction == ReaderTurnDirection.NEXT) {
+                                                    -delta
+                                                } else {
+                                                    delta
+                                                }
+                                            } else {
+                                                proposedOver.coerceAtLeast(0f)
+                                            }
+                                            val raw = currentRaw + addedRaw
+                                            if (raw > 0f) {
+                                                scrollOffset = if (direction == ReaderTurnDirection.NEXT) {
+                                                    boundary - raw * CHAPTER_BOUNDARY_RESISTANCE
+                                                } else {
+                                                    boundary + raw * CHAPTER_BOUNDARY_RESISTANCE
+                                                }
+                                                scrollHitBoundary = direction
+                                                if (raw >= CHAPTER_BOUNDARY_SWITCH_DP * density) {
+                                                    scrollChapterResistDirection = null
+                                                    scrollChapterResistRawPx = 0f
+                                                    startScrollChapterSnap(direction, raw, animate = true)
+                                                } else {
+                                                    scrollChapterResistDirection = direction
+                                                    scrollChapterResistRawPx = raw
+                                                }
+                                            } else {
+                                                applyScrollResult(result, window)
+                                            }
+                                        } else {
+                                            applyScrollResult(result, window)
+                                            scrollHitBoundary = direction
+                                        }
+                                    } else {
+                                        applyScrollResult(result, window)
+                                    }
+                                    delta = 0f
                                 }
                                 change.consume()
                             }
@@ -1705,7 +1982,44 @@ fun ReaderCanvasSurface(
                         ) { bookmarkOffset = value }
                     }
                 } else if (scrollDrag) {
-                    if (scrollHitBoundary == null) {
+                    val resistDirection = scrollChapterResistDirection
+                    if (resistDirection != null) {
+                        // 未越过阻力位就松手：回弹到章边界，不启动惯性。
+                        val window = currentPageWindow()
+                        val page = window.current
+                        val target = if (page != null &&
+                            resistDirection == ReaderTurnDirection.NEXT
+                        ) {
+                            minOf(0f, page.scrollViewportExtentPx() - page.scrollExtentPx)
+                        } else {
+                            0f
+                        }
+                        scrollChapterResistDirection = null
+                        scrollChapterResistRawPx = 0f
+                        val start = scrollOffset
+                        chapterResistReturnActive = true
+                        chapterResistReturnTargetOffset = target
+                        pageMotionJob = animationScope.launch {
+                            scrollMotionActive = true
+                            var completed = false
+                            try {
+                                Animatable(start).animateTo(
+                                    target,
+                                    tween(
+                                        durationMillis = CHAPTER_BOUNDARY_RETURN_MILLIS,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) { scrollOffset = value }
+                                completed = true
+                            } finally {
+                                if (!completed && chapterResistReturnActive) {
+                                    scrollOffset = chapterResistReturnTargetOffset
+                                }
+                                scrollMotionActive = false
+                                chapterResistReturnActive = false
+                            }
+                        }
+                    } else if (scrollHitBoundary == null && !chapterSnapActive) {
                         // 触边界已在拖拽期间把偏移钳住，松手不再启动 fling（也不提示，
                         // 见 [reportScrollBoundary]）。
                         val rawVelocity = if (released) velocityTracker.calculateVelocity().y else 0f
@@ -2257,6 +2571,18 @@ private class ReaderScrollBoundaryReached : CancellationException()
 
 /** 旧 `ReadView.longPressTimeout`：长按判定的固定阈值（不是平台 `longPressTimeout`）。 */
 private const val LONG_PRESS_TIMEOUT_MILLIS = 600L
+
+/** 章末/章首阻力：手指越界位移的阻尼系数（1 = 跟手）。 */
+private const val CHAPTER_BOUNDARY_RESISTANCE = 0.35f
+
+/** 越过章边界后需要继续拖动的距离（dp，按阻尼前的原始位移计）才切换章节。 */
+private const val CHAPTER_BOUNDARY_SWITCH_DP = 48f
+
+/** 松手未越过阻力位时，回弹到边界的时长。 */
+private const val CHAPTER_BOUNDARY_RETURN_MILLIS = 160
+
+/** 越过阻力位后，新章节页滑入到屏幕边缘的时长。 */
+private const val CHAPTER_BOUNDARY_SNAP_MILLIS = 220
 
 /** 选区/搜索命中：黄色半透明高亮块（替代旧的 39% 灰块）。 */
 private val legacySelectionFill = Color(0x80FFD54F)
