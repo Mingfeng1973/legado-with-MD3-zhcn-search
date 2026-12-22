@@ -1147,19 +1147,25 @@ class ReaderPaginatorTest {
     }
 
     /**
-     * 开启 fillLastPageToViewport 后，章末残页至少占一屏：不足部分补白，
-     * 章末边界落在屏幕下边缘，配合惯性停在边界 + 拖动越过阻力切换章节。
+     * fillLastPageToViewport 只给整章不足一屏的短章补白；正常章节末页仍按
+     * 旧规则加 chapterEndPadding，不会每章都多出一屏空白。
      */
     @Test
-    fun scrollModeCanFillTheLastPageToViewport() {
+    fun scrollModeFillsOnlyChaptersShorterThanOneViewport() {
         val scrollConfig = config.copy(
             continuousScroll = true,
             chapterEndPaddingPx = 7f,
             fillLastPageToViewport = true,
         )
-        val blocks = (0..4).map { index -> paragraph(index.toString(), index) }
-        val pages = ReaderPaginator.paginateBlocks(blocks, scrollConfig)
-        assertEquals(listOf(40f, 40f, 40f), pages.map { it.scrollExtentPx })
+        val shortChapter = ReaderPaginator.paginateBlocks(
+            listOf(paragraph("短")),
+            scrollConfig,
+        )
+        assertEquals(listOf(40f), shortChapter.map { it.scrollExtentPx })
+
+        val normalBlocks = (0..4).map { index -> paragraph(index.toString(), index) }
+        val normalPages = ReaderPaginator.paginateBlocks(normalBlocks, scrollConfig)
+        assertEquals(listOf(40f, 40f, 27f), normalPages.map { it.scrollExtentPx })
     }
 
     @Test
