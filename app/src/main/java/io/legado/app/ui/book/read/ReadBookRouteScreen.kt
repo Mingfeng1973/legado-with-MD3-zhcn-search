@@ -913,6 +913,7 @@ fun ReadBookRouteScreen(
                 externalSelectionExtensions = controller.composeSelectionExtensions,
                     externalSelections = controller.composeSelections,
                     onVisibleBodyTextPositionProvider = controller::setComposeVisibleBodyTextPositionProvider,
+                    prewarmPages = controller::composePrewarmReaderPages,
                 )
                 ReaderPerfTrace.marker("compose.canvas.end")
             }
