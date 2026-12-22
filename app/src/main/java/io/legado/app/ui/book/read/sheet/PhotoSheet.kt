@@ -2,15 +2,22 @@ package io.legado.app.ui.book.read.sheet
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -25,7 +32,6 @@ import io.legado.app.R
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.glide.ImageLoader
 import io.legado.app.help.glide.OkHttpModelLoader
-import io.legado.app.model.BookCover
 import io.legado.app.model.ImageProvider
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
@@ -50,9 +56,17 @@ fun PhotoSheet(
     var images by remember(src, show) { mutableStateOf(listOf(src)) }
     var imageIndex by remember(src, show) { mutableIntStateOf(0) }
     var galleryReady by remember(src, show) { mutableStateOf(false) }
+    // 刚扫描完整书时 imageIndex 会从 0 跳到当前图片的真实下标；重建 AnimatedContent
+    // 以该下标为起点，不要播一次“同一张图从左滑到右”的假切图动画。
+    var galleryVersion by remember(src, show) { mutableIntStateOf(0) }
+    val latestImageIndex by rememberUpdatedState(imageIndex)
+    val latestImages by rememberUpdatedState(images)
 
     LaunchedEffect(show, src, book?.bookUrl) {
         if (!show || book == null) return@LaunchedEffect
+        images = listOf(src)
+        imageIndex = 0
+        galleryReady = false
         val allImages = try {
             BookHelp.collectBookImages(book)
         } catch (_: Exception) {
@@ -60,9 +74,27 @@ fun PhotoSheet(
         }
         val current = allImages.indexOf(src)
         if (current >= 0) {
+            val moved = current != imageIndex
             images = allImages
             imageIndex = current
             galleryReady = true
+            if (moved) galleryVersion++
+        }
+    }
+
+    // 当前图片加载后，后台把相邻图片也准备好；本地书解包、网络书下载都走阅读器同一条缓存链。
+    LaunchedEffect(imageIndex, galleryReady) {
+        if (!galleryReady) return@LaunchedEffect
+        val currentBook = book ?: return@LaunchedEffect
+        val bookSource = ReadBook.bookSource
+        for (offset in listOf(-1, 1)) {
+            val neighbor = images.getOrNull(imageIndex + offset) ?: continue
+            if (BookHelp.getImage(currentBook, neighbor).exists()) continue
+            try {
+                ImageProvider.cacheImage(currentBook, neighbor, bookSource)
+            } catch (_: Exception) {
+                // 邻居预热失败不影响当前图片，滑到它时再按需加载。
+            }
         }
     }
 
@@ -82,37 +114,68 @@ fun PhotoSheet(
         }
     }
 
+    fun loadRemoteImage(view: PhotoView, imageSrc: String) {
+        val request = ImageLoader.load(view.context, imageSrc).apply {
+            sourceOrigin?.let { origin ->
+                apply(
+                    RequestOptions().set(
+                        OkHttpModelLoader.sourceOriginOption,
+                        origin
+                    )
+                )
+            }
+        }
+        request
+            .placeholder(R.drawable.ic_image)
+            .error(R.drawable.image_loading_error)
+            .dontTransform()
+            .downsample(DownsampleStrategy.NONE)
+            .into(view)
+    }
+
     fun loadImage(view: PhotoView, imageSrc: String) {
         val bitmap = ImageProvider.get(imageSrc)
         if (bitmap != null) {
             view.setImageBitmap(bitmap)
             return
         }
-        val file = ReadBook.book?.let { book -> BookHelp.getImage(book, imageSrc) }
+        val currentBook = ReadBook.book
+        val file = currentBook?.let { BookHelp.getImage(it, imageSrc) }
         if (file?.exists() == true) {
             ImageLoader.load(view.context, file)
-                .placeholder(BookCover.defaultDrawable)
+                .placeholder(R.drawable.ic_image)
                 .error(R.drawable.image_loading_error)
                 .dontTransform()
                 .downsample(DownsampleStrategy.NONE)
                 .diskCacheStrategy(DiskCacheStrategy.NONE)
                 .into(view)
-        } else {
-            val request = ImageLoader.load(view.context, imageSrc).apply {
-                sourceOrigin?.let { origin ->
-                    apply(
-                        RequestOptions().set(
-                            OkHttpModelLoader.sourceOriginOption,
-                            origin
-                        )
-                    )
-                }
+            return
+        }
+        if (currentBook == null) {
+            loadRemoteImage(view, imageSrc)
+            return
+        }
+        // 未读章节的图片还没下载/解包：沿用阅读器 ImageProvider 的缓存链按需准备，
+        // 不能直接显示默认错误图，否则整书图库翻到后面全是占位图。
+        view.setImageResource(R.drawable.ic_image)
+        val bookSource = ReadBook.bookSource
+        scope.launch {
+            val cached = try {
+                ImageProvider.cacheImage(currentBook, imageSrc, bookSource)
+            } catch (_: Exception) {
+                null
             }
-            request.placeholder(BookCover.defaultDrawable)
-                .error(BookCover.defaultDrawable)
-                .dontTransform()
-                .downsample(DownsampleStrategy.NONE)
-                .into(view)
+            if (view.tag != imageSrc) return@launch
+            if (cached != null && cached.exists()) {
+                ImageLoader.load(view.context, cached)
+                    .error(R.drawable.image_loading_error)
+                    .dontTransform()
+                    .downsample(DownsampleStrategy.NONE)
+                    .diskCacheStrategy(DiskCacheStrategy.NONE)
+                    .into(view)
+            } else {
+                loadRemoteImage(view, imageSrc)
+            }
         }
     }
 
@@ -132,40 +195,56 @@ fun PhotoSheet(
         showDragHandle = false,
         showSheetBorder = false,
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PhotoView(ctx).apply {
-                    setMaxScale(8f)
-                    clampScaleToRange = true
-                    tag = src
-                    loadImage(this, src)
-                    // Long press to save
-                    setOnLongClickListener {
-                        (drawable as? BitmapDrawable)?.bitmap?.let(saveImage)
-                        true
-                    }
-                }
-            },
-            update = { view ->
-                view.onHorizontalSwipe = if (galleryReady && images.size > 1) {
-                    { direction ->
-                        val nextIndex = imageIndex + direction
-                        if (nextIndex in images.indices) {
-                            imageIndex = nextIndex
+        key(galleryVersion) {
+            AnimatedContent(
+                targetState = imageIndex,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    (slideInHorizontally(tween(220)) { width ->
+                        if (forward) width else -width
+                    } togetherWith slideOutHorizontally(tween(220)) { width ->
+                        if (forward) -width else width
+                    })
+                },
+                label = "photo-gallery",
+                modifier = Modifier.fillMaxSize(),
+            ) { targetIndex ->
+                val targetSrc = images.getOrNull(targetIndex) ?: src
+                AndroidView(
+                    factory = { ctx ->
+                        PhotoView(ctx).apply {
+                            setMaxScale(8f)
+                            clampScaleToRange = true
+                            tag = targetSrc
+                            loadImage(this, targetSrc)
+                            // Long press to save
+                            setOnLongClickListener {
+                                (drawable as? BitmapDrawable)?.bitmap?.let(saveImage)
+                                true
+                            }
                         }
-                    }
-                } else {
-                    null
-                }
-                val targetSrc = images.getOrNull(imageIndex) ?: src
-                if (view.tag != targetSrc) {
-                    view.tag = targetSrc
-                    loadImage(view, targetSrc)
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(vertical = 8.dp),
-        )
+                    },
+                    update = { view ->
+                        view.onHorizontalSwipe = if (galleryReady && images.size > 1) {
+                            { direction ->
+                                val nextIndex = latestImageIndex + direction
+                                if (nextIndex in latestImages.indices) {
+                                    imageIndex = nextIndex
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                        if (view.tag != targetSrc) {
+                            view.tag = targetSrc
+                            loadImage(view, targetSrc)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 8.dp),
+                )
+            }
+        }
     }
 }
