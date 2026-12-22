@@ -62,7 +62,8 @@ data class ReaderPaginationConfig(
     /**
      * 章末页在堆叠高度上额外留出的空档。旧 `TextChapterLayout.setTypeText` 收尾时统一
      * `height = max(height, durY + 20.dpToPx())`，让下一章正文与本章末尾之间不会贴在一起。
-     * 只在连续滚动模式生效——分页模式每页高度恒为一屏，这个量不参与布局。
+     * 只在连续滚动模式且未开启 [fillLastPageToViewport] 时生效——分页模式每页高度恒为一屏，
+     * 这个量不参与布局。
      */
     val chapterEndPaddingPx: Float = 0f,
     val textBottomJustify: Boolean = false,
@@ -71,6 +72,14 @@ data class ReaderPaginationConfig(
     val emphasisUnderlineStyle: ReaderEmphasisUnderline? = null,
     /** 多角色分配渲染选项（默认关闭：不产生胶囊、零额外开销）。 */
     val castOptions: ReaderCastOptions = ReaderCastOptions.Disabled,
+    /**
+     * 连续滚动模式下，每章末页至少按一屏内容区高度堆叠（不足部分补白）。
+     *
+     * 静读天下式章节转场要求章末边界落在屏幕下边缘：惯性滑到章末时停在边界，
+     * 拖动越过一小段阻力即可进入下一章。旧行为让残页保持自身高度、下一章紧贴残页
+     * 之后出现，章界位置会落在屏幕中间，既不是屏幕边缘也很难用惯性定位。
+     */
+    val fillLastPageToViewport: Boolean = false,
 ) {
     init {
         require(columnCount in 1..2)
@@ -1101,9 +1110,10 @@ internal class ReaderPaginationSession(
         val pageElements = pages[pageIndex]
         // 连续滚动模式按 scrollExtentPx 堆叠相邻页，页高一律是排版游标：对照旧
         // `ContentTextView.drawPage`（下一页画在 `相对偏移 + textPage.height`）与
-        // `TextChapterLayout`（正文页 `textPage.height = durY`）。章末页只额外加
-        // [chapterEndPaddingPx]（旧 `height = durY + 20dp`），**不**向内容区高度收口——
-        // 收口会让残页后面的空白顶满一屏，必须滚过整屏空白才接上下一章正文。
+        // `TextChapterLayout`（正文页 `textPage.height = durY`）。默认章末页只额外加
+        // [chapterEndPaddingPx]（旧 `height = durY + 20dp`）；开启
+        // [fillLastPageToViewport] 后末页至少占一屏（不足部分补白），让章末边界落在
+        // 屏幕下边缘，方便惯性停在边界、拖动越过阻力切换章节。
         // 只有提示页才按可见高度收口（旧 `TextPage.format` 的 `isMsgPage`），那条路径
         // 在 `ReadBookController` 的占位页上，不经过这里。
         // 卷名/空正文章整页标题的垂直居中位移必须计入覆盖高度（[centeredPageShiftPx]），
@@ -1119,7 +1129,14 @@ internal class ReaderPaginationSession(
         } else contentCoveredExtentPx
         val stackedExtentPx = when {
             !config.continuousScroll -> pageExtents[pageIndex]
-            isLastPage -> pageExtentPx + config.chapterEndPaddingPx
+            isLastPage -> if (config.fillLastPageToViewport) {
+                maxOf(
+                    pageExtentPx,
+                    (config.contentBottomPx - config.paddingTopPx).coerceAtLeast(0f),
+                )
+            } else {
+                pageExtentPx + config.chapterEndPaddingPx
+            }
             else -> pageExtentPx
         }
         return ReaderPage(
