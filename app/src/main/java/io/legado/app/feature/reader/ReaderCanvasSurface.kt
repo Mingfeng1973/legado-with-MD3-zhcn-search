@@ -271,6 +271,8 @@ fun ReaderCanvasSurface(
     onBrightnessPreview: (Int) -> Unit = {},
     onBrightnessCommit: (Int) -> Unit = {},
     onBrightnessCancel: (Int) -> Unit = {},
+    /** 后台预热当前窗口之外、即将进入窗口的邻页绘制数据（不改变阅读位置）。 */
+    prewarmPages: () -> List<ReaderPage> = { emptyList() },
 ) {
     // 所有翻页同步换窗：宿主回调直接返回新窗口，先写入 pending 供绘制与
     // 手势立即使用；宿主 StateFlow 回声（同一实例）或外部窗口变化会将其清除。
@@ -287,6 +289,16 @@ fun ReaderCanvasSurface(
     fun currentPageWindow(): ReaderPageWindow =
         ReaderPageNavigator.resolveWindow(latestHostPages, pendingPageBase, pendingPageWindow)
     val current = pages.current ?: return
+    // 下一章首页若已在窗口里，提前录一张快照；跨章落到它时用来盖住新窗口的首帧重录。
+    val nextChapterSnapshotPage = remember(pages) {
+        val currentChapter = pages.current?.id?.chapterIndex
+        if (currentChapter == null) {
+            null
+        } else {
+            listOfNotNull(pages.next, pages.nextPlus)
+                .firstOrNull { it.id.chapterIndex > currentChapter && !it.isPlaceholder }
+        }
+    }
     val redrawSignal = rememberUpdatedState(redrawRevision)
     val pageBackgroundImage = remember(backgroundImage, backgroundRevision) {
         backgroundImage?.isolatedCopy()
@@ -432,6 +444,7 @@ fun ReaderCanvasSurface(
     val baseSnapshotLayer = rememberGraphicsLayer()
     val revealSnapshotLayer = rememberGraphicsLayer()
     val autoPageSnapshotLayer = rememberGraphicsLayer()
+    val chapterSwapSnapshotLayer = rememberGraphicsLayer()
     DisposableEffect(pageSnapshots) {
         onDispose { pageSnapshots.clear() }
     }
@@ -471,6 +484,11 @@ fun ReaderCanvasSurface(
     var chapterSnapPlaceholderChapter by remember { mutableStateOf<Int?>(null) }
     var chapterResistReturnActive by remember { mutableStateOf(false) }
     var chapterResistReturnTargetOffset by remember { mutableFloatStateOf(0f) }
+    // 向下跨章落到下一章首页时，用预录快照盖住目标窗口首帧重录；只在快照就绪时生效。
+    var chapterSwapSnapshotPage by remember { mutableStateOf<ReaderPage?>(null) }
+    var chapterSwapSnapshotReady by remember { mutableStateOf(false) }
+    var chapterSwapSnapshotVisible by remember { mutableStateOf(false) }
+    var chapterSwapSnapshotToken by remember { mutableIntStateOf(0) }
     // 正文跨章时先发布“加载中”占位页，后台分页完成后再用真实页替换它。这一步不是
     // 用户主动跳页，不能像目录/进度跳转那样把滚动偏移归零；记录上一次当前页是否为
     // 占位页及其章节，供 current 效应识别这次占位页→真实页交接。
@@ -786,6 +804,24 @@ fun ReaderCanvasSurface(
     }
 
     /**
+     * 向下跨章落到下一章首页时，短暂显示预录快照，遮住目标窗口的首帧重录。
+     * 只在目标页确实就是已录好的下一章首页且快照已就绪时生效；反向跨章或占位页不触发。
+     */
+    fun triggerChapterSwapSnapshot(target: ReaderPageWindow?) {
+        val snapshotPage = chapterSwapSnapshotPage ?: return
+        if (!chapterSwapSnapshotReady) return
+        val targetPage = target?.current ?: return
+        if (targetPage.isPlaceholder || targetPage.id != snapshotPage.id) return
+        chapterSwapSnapshotVisible = true
+        val token = ++chapterSwapSnapshotToken
+        animationScope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            if (chapterSwapSnapshotToken == token) chapterSwapSnapshotVisible = false
+        }
+    }
+
+    /**
      * 松手越过章边阻力位后的章节转场。
      *
      * 向下读：下一章首页从屏幕底部滑到顶部；上一章末页较短时，先把上一页也
@@ -865,6 +901,7 @@ fun ReaderCanvasSurface(
                         scrollOffset = boundaryOffset
                         return
                     }
+                    triggerChapterSwapSnapshot(newWindow)
                     val finalCurrent = newWindow.current
                     val placeholder = finalCurrent?.takeIf { it.isPlaceholder }
                     chapterSnapDirection = placeholder?.let { direction }
@@ -1179,6 +1216,17 @@ fun ReaderCanvasSurface(
             chapterResistReturnActive = false
             chapterSnapDirection = null
             chapterSnapPlaceholderChapter = null
+        }
+    }
+    LaunchedEffect(nextChapterSnapshotPage, chapterSwapSnapshotVisible) {
+        if (!chapterSwapSnapshotVisible) {
+            chapterSwapSnapshotPage = nextChapterSnapshotPage
+            chapterSwapSnapshotReady = false
+            if (nextChapterSnapshotPage != null) {
+                withFrameNanos { }
+                withFrameNanos { }
+                chapterSwapSnapshotReady = true
+            }
         }
     }
     LaunchedEffect(current.id, current.layoutRevision, transitionMode) {
@@ -2374,6 +2422,24 @@ fun ReaderCanvasSurface(
                         this@drawWithContent.drawContent()
                     }
                 }) {
+                chapterSwapSnapshotPage?.let { snapshotPage ->
+                    PageSnapshotLayer(chapterSwapSnapshotLayer, redrawSignal) {
+                        ReaderPageCanvas(
+                            snapshotPage,
+                            backgroundColor,
+                            pageBackgroundImage,
+                            backgroundImageAlpha,
+                            selectionColor,
+                            textAccentColor,
+                            Modifier.fillMaxSize(),
+                            textSelection,
+                            selectionPreviewStyle,
+                            cachedImage,
+                            loadImage,
+                            redrawSignal = redrawSignal,
+                        )
+                    }
+                }
                 ScrollPageStack(
                     redrawSignal = redrawSignal,
                     windowProvider = { currentPageWindow() },
@@ -2386,7 +2452,13 @@ fun ReaderCanvasSurface(
                     selectionPreviewStyle = selectionPreviewStyle,
                     cachedImage = cachedImage,
                     loadImage = loadImage,
+                    prewarmPages = prewarmPages,
                 )
+                if (chapterSwapSnapshotVisible) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawLayer(chapterSwapSnapshotLayer)
+                    }
+                }
             }
         } else if (transitionMode == ReaderTransitionMode.IOS_CURL) {
             IosCurlPageStack(
@@ -2878,6 +2950,7 @@ private fun ScrollPageStack(
     selectionPreviewStyle: TextProcessStyle?,
     cachedImage: (ReaderElement.Image) -> Bitmap?,
     loadImage: suspend (ReaderElement.Image) -> Bitmap?,
+    prewarmPages: () -> List<ReaderPage> = { emptyList() },
 ) {
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
     val castColorArgb = LegadoTheme.colorScheme.onSurface.toArgb()
@@ -2894,6 +2967,7 @@ private fun ScrollPageStack(
     // 窗口变化（含跨页同步换窗）：effect 期为三页构建绘制数据并加载位图，正常情况下
     // 跨页时新进入窗口的页在此处预热；draw 期 miss 时同步兜底，保正确性不缺字
     // （对照 shutiao 的组合期 ensureTextLayoutCache + 绘制期兜底）。
+    val latestPrewarmPages by rememberUpdatedState(prewarmPages)
     LaunchedEffect(windowProvider()) {
         val pageWindow = windowProvider()
         val windowPages = listOfNotNull(
@@ -2902,7 +2976,12 @@ private fun ScrollPageStack(
             pageWindow.next,
             pageWindow.nextPlus,
         )
-        val windowImages = windowPages.asSequence()
+        // 再把窗口外即将进入的两页一起预热：反向跨章需要的上一章倒数第二页、
+        // 正向跨章后目标窗口需要的下一章再下一页。
+        val warmPages = windowPages + latestPrewarmPages().filter { extra ->
+            windowPages.none { it.id == extra.id }
+        }
+        val windowImages = warmPages.asSequence()
             .flatMap { page -> page.elements.asSequence().filterIsInstance<ReaderElement.Image>() }
             .toSet()
         if (pageImages.keys.any { it !in windowImages }) {
@@ -2911,7 +2990,7 @@ private fun ScrollPageStack(
         // 预热含下下页：跨页后新进入窗口的 next 页就是上一窗口的 nextPlus，绘制数据
         // 早已就绪。数据构建放 Default 线程——跨页帧主线程对页数据零构建，只有重绘
         // （对照 shutiao 的四页流预热；miss 时的 draw 期同步构建仍是兜底）。
-        windowPages.forEach { page ->
+        warmPages.forEach { page ->
             val data = cache.peek(page)
                 ?: withContext(Dispatchers.Default) { ScrollPageDrawData(page) }
                     .also { cache.put(page, it) }
@@ -2927,7 +3006,7 @@ private fun ScrollPageStack(
             }
             if (loadedSources.isNotEmpty()) data.textBackgroundRevision.intValue++
         }
-        windowPages.forEach { page ->
+        warmPages.forEach { page ->
             page.elements.filterIsInstance<ReaderElement.Image>().forEach { element ->
                 val cached = cachedImage(element)?.takeUnless(Bitmap::isRecycled)
                 val known = pageImages[element]?.takeUnless(Bitmap::isRecycled)
