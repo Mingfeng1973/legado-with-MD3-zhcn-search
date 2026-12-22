@@ -62,11 +62,16 @@ class PhotoView @JvmOverloads constructor(
     private var hasDrawable = false
     private var isKnowSize = false
     private var hasOverTranslate = false
+    private var horizontalSwipeX = 0f
+    private var horizontalSwipeY = 0f
+    private var horizontalSwipeTriggered = false
 
     //缩放
     var isEnable = true
     /** true 时双指缩放会实时停在 [1, mMaxScale]，松手不再出现越界回弹。 */
     var clampScaleToRange = false
+    /** 1 倍状态下单指横向滑动回调：+1 下一张，-1 上一张；放大后不触发。 */
+    var onHorizontalSwipe: ((Int) -> Unit)? = null
 
     //旋转
     var isRotateEnable = false
@@ -483,10 +488,28 @@ class PhotoView @JvmOverloads constructor(
                 mRotateDetector.onTouchEvent(event)
             }
             mScaleDetector.onTouchEvent(event)
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) onUp()
+            if (action == MotionEvent.ACTION_UP) {
+                triggerHorizontalSwipe()
+                onUp()
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                onUp()
+            }
             true
         } else {
             super.dispatchTouchEvent(event)
+        }
+    }
+
+    private fun triggerHorizontalSwipe() {
+        if (horizontalSwipeTriggered || hasMultiTouch || mScale > 1.01f) return
+        val callback = onHorizontalSwipe ?: return
+        val threshold = resources.displayMetrics.density * 56f
+        val dx = horizontalSwipeX
+        val dy = horizontalSwipeY
+        if (abs(dx) > threshold && abs(dx) > abs(dy)) {
+            horizontalSwipeTriggered = true
+            // GestureDetector 的 distanceX 在手指向左滑时为正 → 下一张。
+            callback(if (dx > 0f) 1 else -1)
         }
     }
 
@@ -1106,6 +1129,9 @@ class PhotoView @JvmOverloads constructor(
             hasOverTranslate = false
             hasMultiTouch = false
             canRotate = false
+            horizontalSwipeX = 0f
+            horizontalSwipeY = 0f
+            horizontalSwipeTriggered = false
             removeCallbacks(mClickRunnable)
             return false
         }
@@ -1151,6 +1177,10 @@ class PhotoView @JvmOverloads constructor(
             distanceX: Float,
             distanceY: Float
         ): Boolean {
+            if (!hasMultiTouch && mScale <= 1.01f && !horizontalSwipeTriggered) {
+                horizontalSwipeX += distanceX
+                horizontalSwipeY += distanceY
+            }
             var x = distanceX
             var y = distanceY
             if (mTranslate.isRunning) {
