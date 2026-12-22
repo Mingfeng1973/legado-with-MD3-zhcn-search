@@ -180,6 +180,8 @@ fun AppModalBottomSheet(
     contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.modalWindowInsets },
     contentPaddingEnabled: Boolean = true,
     sheetGesturesEnabled: Boolean = true,
+    showDragHandle: Boolean = true,
+    showSheetBorder: Boolean = true,
     mochiLayout: MochiSheetLayout = MochiSheetLayout.HalfScreen,
     windowPresentation: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
@@ -190,6 +192,16 @@ fun AppModalBottomSheet(
     val sheetDragHandleColor = LegadoTheme.colorScheme.onSurfaceVariant
     val composeEngine = LegadoTheme.composeEngine
     val isMochi = composeEngine == ComposeEngine.Mochi
+    // 图片弹窗等不要把手和小边框的调用方：Miuix 抽屉的把手/描边由库固定绘制，
+    // 无法通过参数去掉，这里退回无边框的 Material 抽屉样式。
+    val effectiveComposeEngine = if ((composeEngine == ComposeEngine.Miuix ||
+            composeEngine == ComposeEngine.Coui) &&
+        (!showDragHandle || !showSheetBorder)
+    ) {
+        ComposeEngine.Material
+    } else {
+        composeEngine
+    }
     // 头部操作只有声明式一种形态：同一份数据由各引擎渲染成自己的按钮。
     val startActions = resolveSheetActions(startSheetAction, startSheetActions)
     val endActions = resolveSheetActions(endSheetAction, endSheetActions)
@@ -275,7 +287,7 @@ fun AppModalBottomSheet(
 
     // COUI 有自己的面板：表面、材质、遮罩、拖拽与入退场都由库提供，不再套 M3 窗口。
     // 引擎解析已经要求 API 34，这里的守卫只是与其余 COUI 调用点同口径。
-    if (composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
+    if (effectiveComposeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported()) {
         CouiAppModalBottomSheet(
             show = show,
             onDismissRequest = onDismissRequest,
@@ -295,7 +307,7 @@ fun AppModalBottomSheet(
         return
     }
 
-    when (composeEngine) {
+    when (effectiveComposeEngine) {
         ComposeEngine.Miuix -> {
             // 在宿主 composition 里捕获页面级色板覆盖，交给内容侧带到 root popup host。
             val themeOverride = rememberPopupThemeOverride()
@@ -409,17 +421,24 @@ fun AppModalBottomSheet(
                         shape = if (isMochi) MochiModalTopShape else BottomSheetDefaults.ExpandedShape,
                         containerColor = sheetContainerColor,
                         contentColor = sheetContentColor,
-                        dragHandle = {
-                            if (isMochi) {
-                                Box(
-                                    Modifier
-                                        .padding(top = 6.dp, bottom = 13.dp)
-                                        .size(width = 36.dp, height = 5.dp)
-                                        .background(sheetDragHandleColor.copy(alpha = 0.35f), MochiCapsule)
-                                )
-                            } else {
-                                BottomSheetDefaults.DragHandle(color = sheetDragHandleColor)
+                        dragHandle = if (showDragHandle) {
+                            {
+                                if (isMochi) {
+                                    Box(
+                                        Modifier
+                                            .padding(top = 6.dp, bottom = 13.dp)
+                                            .size(width = 36.dp, height = 5.dp)
+                                            .background(
+                                                sheetDragHandleColor.copy(alpha = 0.35f),
+                                                MochiCapsule,
+                                            )
+                                    )
+                                } else {
+                                    BottomSheetDefaults.DragHandle(color = sheetDragHandleColor)
+                                }
                             }
+                        } else {
+                            null
                         },
                         contentWindowInsets = contentWindowInsets,
                         sheetGesturesEnabled = sheetGesturesEnabled,
