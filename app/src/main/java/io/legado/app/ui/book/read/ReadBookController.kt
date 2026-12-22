@@ -869,6 +869,14 @@ class ReadBookController(
         ReaderPerfTrace.marker("viewport.published")
     }
 
+    /**
+     * 章末阻力开关切换：重发布窗口并借分页环境键变化重排版面。
+     * 开启时末页补白到一屏，关闭时恢复 v11 连续滚动（章末不补白）。
+     */
+    fun onComposeReaderChapterBoundaryModeChanged() {
+        if (ReadBook.isScroll && ReadBook.book?.isPdf != true) publishReaderPageWindow()
+    }
+
     /** 开书初始化前隔离上一会话；初始化后当前会话可以因换源而改变 URL。 */
     private fun isReaderSessionStale(): Boolean = isReaderOpeningSessionStale(
         routeBookUrl = routeBookUrl,
@@ -1436,6 +1444,15 @@ class ReadBookController(
             // 高亮规则的深浅两套颜色也是排版输入：日夜切换后正文色可能一个字都没变
             // （用户把两套文字色调成一样），只差这一位才能让旧页作废、按新那套颜色重排。
             append('|').append(highlightColorMode())
+            // 章末阻力开关决定连续滚动的末页是否补白到一屏；切换后旧页几何失效。
+            // 分页模式不补白，开关变化不应让分页模式白白重排一次。
+            append('|').append(
+                if (resolvedPaginationStyle.isScroll && ReadBook.book?.isPdf != true) {
+                    readSettingsGateway.currentSettings.flingNoChapterCross
+                } else {
+                    false
+                },
+            )
         }
         val key = "$chapterLayoutIdentity,$paginationEnvironmentKey"
         if (directReaderLayoutKey == key && directReaderPages.isNotEmpty()) {
@@ -1756,6 +1773,7 @@ class ReadBookController(
                         paginationStyle = style,
                         highlightRules = highlightRules,
                         isNightTheme = isNightTheme,
+                        fillLastPageToViewport = readSettingsGateway.currentSettings.flingNoChapterCross,
                         castOptions = io.legado.app.help.readaloud.cast.CastRenderOptions.load(
                             candidate.book.bookUrl,
                             chapterIndex,
