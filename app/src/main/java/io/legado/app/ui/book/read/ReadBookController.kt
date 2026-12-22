@@ -3116,6 +3116,18 @@ class ReadBookController(
      * 或直接启动该章排版。放行条件不能用 window.next != null：未落页的窗口期里它为 null，
      * 会把装载挡掉，只剩"没有下一页"提示。
      */
+    /**
+     * 滚动模式预热：返回当前窗口之外、下一帧很可能进入窗口的两页
+     * （上一章倒数第二页、下一章再下一页），只预热绘制数据，不改变阅读位置。
+     */
+    fun composePrewarmReaderPages(): List<ReaderPage> {
+        val index = directReaderPageIndex ?: return emptyList()
+        return listOfNotNull(
+            directReaderPages.getOrNull(index - 2),
+            directReaderPages.getOrNull(index + 3),
+        ).filterNot { it.isPlaceholder }
+    }
+
     fun hasNextComposeChapter(): Boolean =
         ReadBook.durChapterIndex < ReadBook.simulatedChapterSize - 1
 
