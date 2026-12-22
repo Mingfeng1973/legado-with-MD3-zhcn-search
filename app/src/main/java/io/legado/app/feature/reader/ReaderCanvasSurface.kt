@@ -885,19 +885,21 @@ fun ReaderCanvasSurface(
         val atChapterEnd = window.next?.id?.chapterIndex != page.id.chapterIndex
         val atChapterStart = window.previous?.id?.chapterIndex != page.id.chapterIndex
         val noAnimation = !ReaderGestureSettingsPolicy.animatesScrollPage(latestNoAnimationScrollPage)
-        if (direction == ReaderTurnDirection.NEXT && atChapterEnd &&
-            scrollOffset <= boundaryOffset + 0.01f && latestHasNextChapter()
-        ) {
-            pageMotionJob?.cancel()
-            startScrollChapterSnap(direction, 0f, animate = !noAnimation)
-            return
-        }
-        if (direction == ReaderTurnDirection.PREVIOUS && atChapterStart &&
-            scrollOffset >= -0.01f && latestHasPreviousChapter()
-        ) {
-            pageMotionJob?.cancel()
-            startScrollChapterSnap(direction, 0f, animate = !noAnimation)
-            return
+        if (latestFlingNoChapterCross) {
+            if (direction == ReaderTurnDirection.NEXT && atChapterEnd &&
+                scrollOffset <= boundaryOffset + 0.01f && latestHasNextChapter()
+            ) {
+                pageMotionJob?.cancel()
+                startScrollChapterSnap(direction, 0f, animate = !noAnimation)
+                return
+            }
+            if (direction == ReaderTurnDirection.PREVIOUS && atChapterStart &&
+                scrollOffset >= -0.01f && latestHasPreviousChapter()
+            ) {
+                pageMotionJob?.cancel()
+                startScrollChapterSnap(direction, 0f, animate = !noAnimation)
+                return
+            }
         }
         // “保留一行”步距基于连续相邻页合成内容：短页叠加时，下下页的行也可能已露出。
         val distance = ReaderScrollPolicy.pageStep(
@@ -1052,6 +1054,22 @@ fun ReaderCanvasSurface(
         if (pendingPageWindow != null && hostPages !== pendingPageBase) {
             pendingPageWindow = null
             pendingPageBase = null
+        }
+    }
+    LaunchedEffect(flingNoChapterCross) {
+        if (!flingNoChapterCross) {
+            if (chapterSnapActive) {
+                scrollOffset = chapterSnapTargetOffset
+                pageMotionJob?.cancel()
+            }
+            if (chapterResistReturnActive) {
+                scrollOffset = chapterResistReturnTargetOffset
+                pageMotionJob?.cancel()
+            }
+            chapterSnapActive = false
+            chapterResistReturnActive = false
+            chapterSnapDirection = null
+            chapterSnapPlaceholderChapter = null
         }
     }
     LaunchedEffect(current.id, current.layoutRevision, transitionMode) {
@@ -1760,6 +1778,35 @@ fun ReaderCanvasSurface(
                         } else if (scrollDrag) {
                             if (chapterSnapActive) {
                                 change.consume()
+                            } else if (!latestFlingNoChapterCross) {
+                                // 关闭章末阻力：恢复 v11 连续滚动，跨章直接由滚动策略折算。
+                                scrollChapterResistDirection = null
+                                scrollChapterResistRawPx = 0f
+                                val window = currentPageWindow()
+                                val page = window.current
+                                if (page != null) {
+                                    val result = ReaderScrollPolicy.apply(
+                                        scrollOffset,
+                                        moveDelta.y,
+                                        window.previous?.scrollExtentPx ?: 0f,
+                                        page.scrollExtentPx,
+                                        page.scrollViewportExtentPx(),
+                                        ReaderPageNavigator.canTurnPrevious(
+                                            window,
+                                            latestHasPreviousChapter(),
+                                        ),
+                                        ReaderPageNavigator.canTurnNext(window, latestHasNextChapter())
+                                    )
+                                    applyScrollResult(result, window)
+                                    if (result.hitBoundary) {
+                                        scrollHitBoundary = if (moveDelta.y > 0f) {
+                                            ReaderTurnDirection.PREVIOUS
+                                        } else {
+                                            ReaderTurnDirection.NEXT
+                                        }
+                                    }
+                                    change.consume()
+                                }
                             } else {
                                 var delta = moveDelta.y
                                 var guard = 0
@@ -2573,10 +2620,10 @@ private class ReaderScrollBoundaryReached : CancellationException()
 private const val LONG_PRESS_TIMEOUT_MILLIS = 600L
 
 /** 章末/章首阻力：手指越界位移的阻尼系数（1 = 跟手）。 */
-private const val CHAPTER_BOUNDARY_RESISTANCE = 0.35f
+private const val CHAPTER_BOUNDARY_RESISTANCE = 0.30f
 
 /** 越过章边界后需要继续拖动的距离（dp，按阻尼前的原始位移计）才切换章节。 */
-private const val CHAPTER_BOUNDARY_SWITCH_DP = 48f
+private const val CHAPTER_BOUNDARY_SWITCH_DP = 80f
 
 /** 松手未越过阻力位时，回弹到边界的时长。 */
 private const val CHAPTER_BOUNDARY_RETURN_MILLIS = 160
