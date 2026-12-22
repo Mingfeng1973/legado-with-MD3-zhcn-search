@@ -22,6 +22,8 @@ object FlingTuning {
     private const val KEY_DECAY = "decay_mode"
     private const val KEY_FRICTION = "friction"
     private const val KEY_THRESHOLD = "threshold"
+    private const val KEY_VERSION = "version"
+    private const val CURRENT_VERSION = 2
 
     const val MIN_GAIN = 0.4f
     const val MAX_GAIN = 3.0f
@@ -29,12 +31,11 @@ object FlingTuning {
     const val MAX_FLOOR = 3000f
     const val MIN_CEIL = 2000f
     const val MAX_CEIL = 20000f
-    // v50 把默认改成指数衰减 + 摩擦 0.3 + 2.0× 初速度后，fling 尾段拖得又长又慢，
-    // 电子书与 PDF 都出现「快停止时卡一下」的掉帧。改回 v49 的手感：系统 spline 曲线 +
-    // 1.8× 初速度 + 上限 12000，仅当用户在测试面板里主动调过才覆盖。
-    const val DEFAULT_GAIN = 1.8f
-    const val DEFAULT_MIN_SPEED = 1100f
-    const val DEFAULT_MAX_SPEED = 12000f
+    // 默认对齐 v11 手感：原始初速度（倍率 1.0、最低速度 0、最高速度取滑杆上限）+ 系统 spline。
+    // 仅当用户在测试面板里主动调过才覆盖；旧版本保存的 1.8× / 1100 默认值做一次性迁移。
+    const val DEFAULT_GAIN = 1.0f
+    const val DEFAULT_MIN_SPEED = 0f
+    const val DEFAULT_MAX_SPEED = MAX_CEIL
     const val MIN_FRICTION = 0.3f
     const val MAX_FRICTION = 3.0f
     const val MIN_THRESHOLD = 0.5f
@@ -56,6 +57,25 @@ object FlingTuning {
     // object field would keep the old spec until some unrelated recomposition (previously
     // a restart). Loading happens once, lazily, from SharedPreferences.
     private class TuningValues(prefs: SharedPreferences?) {
+        init {
+            // v86 及之前把 1.8× / 1100 当成默认值落过盘；升级后若仍是旧默认，清掉改用 v11 默认值，
+            // 用户主动调过的其他数值保持不动。
+            val store = prefs
+            if (store != null && store.getInt(KEY_VERSION, 1) < CURRENT_VERSION) {
+                val editor = store.edit()
+                if (store.contains(KEY_GAIN) && store.getFloat(KEY_GAIN, 0f) == 1.8f) {
+                    editor.remove(KEY_GAIN)
+                }
+                if (store.contains(KEY_MIN) && store.getFloat(KEY_MIN, 0f) == 1100f) {
+                    editor.remove(KEY_MIN)
+                }
+                if (store.contains(KEY_MAX) && store.getFloat(KEY_MAX, 0f) == 12000f) {
+                    editor.remove(KEY_MAX)
+                }
+                editor.putInt(KEY_VERSION, CURRENT_VERSION).apply()
+            }
+        }
+
         val enabled = mutableStateOf(prefs?.getBoolean(KEY_ENABLED, false) ?: false)
         val gain = mutableFloatStateOf(
             (prefs?.getFloat(KEY_GAIN, DEFAULT_GAIN) ?: DEFAULT_GAIN)
@@ -178,6 +198,7 @@ object FlingTuning {
             ?.putInt(KEY_DECAY, DEFAULT_DECAY)
             ?.putFloat(KEY_FRICTION, DEFAULT_FRICTION)
             ?.putFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD)
+            ?.putInt(KEY_VERSION, CURRENT_VERSION)
             ?.apply()
     }
 }
