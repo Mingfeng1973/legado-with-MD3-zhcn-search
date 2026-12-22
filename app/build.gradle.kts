@@ -75,6 +75,12 @@ android {
             "Cronet_Main_Version",
             "\"${project.findProperty("CronetMainVersion")}\""
         )
+        // 发布 workflow 的 VERSION_TAG 形如 v3.26.35-md3-zhcn-v94，只取末尾 v94 给关于页展示。
+        buildConfigField(
+            "String",
+            "APP_RELEASE_VERSION",
+            "\"${System.getenv("VERSION_TAG")?.substringAfterLast("-") ?: ""}\""
+        )
 
         javaCompileOptions {
             annotationProcessorOptions {
