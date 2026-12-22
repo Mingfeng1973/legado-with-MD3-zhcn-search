@@ -188,6 +188,7 @@ class ReadAloudBookSession : KoinComponent {
             contentPaddingBottomPx = environment.contentPaddingBottomPx,
             paginationStyle = environment.style,
             highlightRules = HighlightRuleRepository().loadEnabled(request.styleName),
+            fillLastPageToViewport = readSettings.currentSettings.flingNoChapterCross,
             castOptions = CastRenderOptions.load(book.bookUrl, chapter.index),
             titleMode = request.titleMode, paragraphIndent = request.paragraphIndent,
             textFullJustify = request.textFullJustify,
