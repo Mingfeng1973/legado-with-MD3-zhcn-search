@@ -65,6 +65,8 @@ class PhotoView @JvmOverloads constructor(
 
     //缩放
     var isEnable = true
+    /** true 时双指缩放会实时停在 [1, mMaxScale]，松手不再出现越界回弹。 */
+    var clampScaleToRange = false
 
     //旋转
     var isRotateEnable = false
@@ -1239,11 +1241,18 @@ class PhotoView @JvmOverloads constructor(
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val scaleFactor = detector.scaleFactor
             if (java.lang.Float.isNaN(scaleFactor) || java.lang.Float.isInfinite(scaleFactor)) return false
-            mScale *= scaleFactor
+            val nextScale = mScale * scaleFactor
+            val clampedScale = if (clampScaleToRange) {
+                nextScale.coerceIn(1f, mMaxScale)
+            } else {
+                nextScale
+            }
+            val appliedFactor = if (mScale != 0f) clampedScale / mScale else scaleFactor
+            mScale = clampedScale
             //mScaleCenter.set(detector.getFocusX(), detector.getFocusY());
             mAnimMatrix.postScale(
-                scaleFactor,
-                scaleFactor,
+                appliedFactor,
+                appliedFactor,
                 detector.focusX,
                 detector.focusY
             )
