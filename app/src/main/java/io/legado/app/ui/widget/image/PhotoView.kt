@@ -503,7 +503,7 @@ class PhotoView @JvmOverloads constructor(
     private fun triggerHorizontalSwipe() {
         if (horizontalSwipeTriggered || hasMultiTouch || mScale > 1.01f) return
         val callback = onHorizontalSwipe ?: return
-        val threshold = resources.displayMetrics.density * 56f
+        val threshold = resources.displayMetrics.density * 28f
         val dx = horizontalSwipeX
         val dy = horizontalSwipeY
         if (abs(dx) > threshold && abs(dx) > abs(dy)) {
@@ -1142,6 +1142,16 @@ class PhotoView @JvmOverloads constructor(
             velocityX: Float,
             velocityY: Float
         ): Boolean {
+            if (!hasMultiTouch && mScale <= 1.01f && !horizontalSwipeTriggered &&
+                abs(velocityX) > 500f && abs(velocityX) > abs(velocityY)
+            ) {
+                val callback = onHorizontalSwipe
+                if (callback != null) {
+                    horizontalSwipeTriggered = true
+                    callback(if (velocityX < 0f) 1 else -1)
+                    return true
+                }
+            }
             if (hasMultiTouch) return false
             if (!imgLargeWidth && !imgLargeHeight) return false
             if (mTranslate.isRunning) return false
