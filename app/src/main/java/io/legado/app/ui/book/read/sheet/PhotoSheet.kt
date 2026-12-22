@@ -8,7 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy
@@ -193,15 +192,17 @@ fun PhotoSheet(
         sheetGesturesEnabled = false,
         showDragHandle = false,
         showSheetBorder = false,
+        contentPaddingEnabled = false,
+        contentWindowInsets = { WindowInsets(0) },
     ) {
         key(galleryVersion) {
             AnimatedContent(
                 targetState = imageIndex,
                 transitionSpec = {
                     val forward = targetState > initialState
-                    (slideInHorizontally(tween(220)) { width ->
-                        if (forward) width else -width
-                    } togetherWith slideOutHorizontally(tween(220)) { width ->
+                        (slideInHorizontally(tween(180)) { width ->
+                            if (forward) width else -width
+                        } togetherWith slideOutHorizontally(tween(180)) { width ->
                         if (forward) -width else width
                     })
                 },
@@ -239,9 +240,7 @@ fun PhotoSheet(
                             loadImage(view, targetSrc)
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
