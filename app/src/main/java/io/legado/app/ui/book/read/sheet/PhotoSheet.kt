@@ -89,7 +89,6 @@ fun PhotoSheet(
         val bookSource = ReadBook.bookSource
         for (offset in listOf(-1, 1)) {
             val neighbor = images.getOrNull(imageIndex + offset) ?: continue
-            if (BookHelp.getImage(currentBook, neighbor).exists()) continue
             try {
                 ImageProvider.cacheImage(currentBook, neighbor, bookSource)
             } catch (_: Exception) {
