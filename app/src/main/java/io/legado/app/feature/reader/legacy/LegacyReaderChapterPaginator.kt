@@ -292,6 +292,7 @@ object LegacyReaderChapterPaginator {
             continuousScroll = paginationStyle.isScroll,
             singleImageStyle = singleImage,
             chapterEndPaddingPx = CHAPTER_END_PADDING_DP.dpToPx(),
+            fillLastPageToViewport = paginationStyle.isScroll && !book.isPdf,
             inlineImagesPreserveScrollLine = imageLayoutMode == ReaderImageLayoutMode.INLINE,
             textBottomJustify = paginationStyle.textBottomJustify,
             pageUnderline = paginationStyle.pageUnderline,
