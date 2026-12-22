@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.AppConst.appInfo
 import io.legado.app.ui.theme.ComposeEngine
@@ -59,6 +60,12 @@ fun AboutScreen(
     onBack: () -> Unit = {},
     versionName: String = appInfo.versionName,
 ) {
+    val customVersion = BuildConfig.APP_RELEASE_VERSION
+    val displayVersionName = if (customVersion.isBlank()) {
+        versionName
+    } else {
+        "$versionName · $customVersion"
+    }
     when (LegadoTheme.composeEngine) {
         ComposeEngine.Miuix -> {
             MiuixAboutScreen(
@@ -66,7 +73,7 @@ fun AboutScreen(
                 onIntent = onIntent,
                 onOpenLicenses = onOpenLicenses,
                 onBack = onBack,
-                versionName = versionName,
+                versionName = displayVersionName,
             )
         }
         ComposeEngine.Oxygen, ComposeEngine.Material, ComposeEngine.Mochi, ComposeEngine.Coui -> {
@@ -75,7 +82,7 @@ fun AboutScreen(
                 onIntent = onIntent,
                 onOpenLicenses = onOpenLicenses,
                 onBack = onBack,
-                versionName = versionName,
+                versionName = displayVersionName,
             )
         }
     }
