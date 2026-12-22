@@ -2620,10 +2620,10 @@ private class ReaderScrollBoundaryReached : CancellationException()
 private const val LONG_PRESS_TIMEOUT_MILLIS = 600L
 
 /** 章末/章首阻力：手指越界位移的阻尼系数（1 = 跟手）。 */
-private const val CHAPTER_BOUNDARY_RESISTANCE = 0.30f
+private const val CHAPTER_BOUNDARY_RESISTANCE = 0.18f
 
 /** 越过章边界后需要继续拖动的距离（dp，按阻尼前的原始位移计）才切换章节。 */
-private const val CHAPTER_BOUNDARY_SWITCH_DP = 80f
+private const val CHAPTER_BOUNDARY_SWITCH_DP = 120f
 
 /** 松手未越过阻力位时，回弹到边界的时长。 */
 private const val CHAPTER_BOUNDARY_RETURN_MILLIS = 160
