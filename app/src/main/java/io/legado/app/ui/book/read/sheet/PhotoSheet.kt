@@ -66,6 +66,8 @@ fun PhotoSheet(
         AndroidView(
             factory = { ctx ->
                 PhotoView(ctx).apply {
+                    setMaxScale(8f)
+                    clampScaleToRange = true
                     // Try to load from ImageProvider first
                     val bitmap = ImageProvider.get(src)
                     if (bitmap != null) {
