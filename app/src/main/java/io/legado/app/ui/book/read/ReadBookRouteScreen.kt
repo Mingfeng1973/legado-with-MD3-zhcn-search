@@ -196,6 +196,11 @@ fun ReadBookRouteScreen(
     ReaderPerfTrace.marker("compose.screen.begin")
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val readPreferences by viewModel.readPreferences.collectAsStateWithLifecycle()
+    // 章末阻力开关同时决定分页末页是否补白：进入阅读页或开关切换时重发布窗口，
+    // 让当前章节按新布局重排（分页模式在 controller 里会跳过）。
+    LaunchedEffect(readPreferences.flingNoChapterCross) {
+        controller.onComposeReaderChapterBoundaryModeChanged()
+    }
     val markingState by viewModel.markingState.collectAsStateWithLifecycle()
     val readerRenderState by readerSessionViewModel.uiState.collectAsStateWithLifecycle()
     val readerPageWindow = readerRenderState.pageWindow
