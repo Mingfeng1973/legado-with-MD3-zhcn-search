@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -3060,21 +3061,88 @@ private fun ScrollPageStack(
             }
         }
     }
-    Canvas(
+    val latestSelectionProvider = rememberUpdatedState(selectionProvider)
+    val latestCachedImage = rememberUpdatedState(cachedImage)
+    val pageImageProvider: (ReaderElement.Image) -> Bitmap? = remember {
+        { element -> pageImages[element] ?: latestCachedImage.value(element) }
+    }
+    val stablePageCache = remember { mutableMapOf<ReaderPageId, ReaderPage>() }
+    val pageWindow = windowProvider()
+    val currentPage = pageWindow.current ?: return
+    val pageLayers = buildList {
+        pageWindow.previous?.let { add(it to -it.scrollExtentPx) }
+        add(currentPage to 0f)
+        pageWindow.next?.let { next ->
+            add(next to currentPage.scrollExtentPx)
+            pageWindow.nextPlus?.let { following ->
+                add(following to currentPage.scrollExtentPx + next.scrollExtentPx)
+            }
+        }
+    }.map { (page, stackOffsetY) ->
+        val stable = stablePageCache[page.id]?.takeIf { it.hasSameScrollDrawContent(page) }
+            ?: page.also { stablePageCache[page.id] = it }
+        stable to stackOffsetY
+    }
+    stablePageCache.keys.retainAll(pageLayers.map { it.first.id }.toSet())
+    Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .graphicsLayer { translationY = offsetYState.floatValue },
     ) {
-        redrawSignal.value
-        // draw 期快照读：页窗口（同步换窗的 pending）变化只重绘不重组；拖拽平移只更新
-        // graphicsLayer 变换，draw 块不执行。相邻页的 y 是栈坐标，整画布随层平移偏移。
-        val window = windowProvider()
-        val current = window.current ?: return@Canvas
-        // 位图加载完成只让这一块重新记录（不重组），灰占位随下一次记录换成真图。
-        val imagesForDraw = pageImages
-        val activeSelection = selectionProvider()
-        fun drawOne(page: ReaderPage, stackOffsetY: Float) {
+        pageLayers.forEach { (page, stackOffsetY) ->
+            key(page.id) {
+                ScrollPageLayer(
+                    page = page,
+                    stackOffsetY = stackOffsetY,
+                    redrawSignal = redrawSignal,
+                    cache = cache,
+                    selection = selection,
+                    readAloud = readAloud,
+                    solidBackground = solidBackground,
+                    selectionProviderState = latestSelectionProvider,
+                    selectionPreviewStyle = selectionPreviewStyle,
+                    imageProvider = pageImageProvider,
+                    castColorArgb = castColorArgb,
+                    castVariantArgb = castVariantArgb,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScrollPageLayer(
+    page: ReaderPage,
+    stackOffsetY: Float,
+    redrawSignal: State<Long>,
+    cache: ScrollPageDrawCache,
+    selection: Color,
+    readAloud: Color,
+    solidBackground: Color?,
+    selectionProviderState: State<() -> ReaderSelection?>,
+    selectionPreviewStyle: TextProcessStyle?,
+    imageProvider: (ReaderElement.Image) -> Bitmap?,
+    castColorArgb: Int,
+    castVariantArgb: Int,
+) {
+    val onDraw: DrawScope.() -> Unit = remember(
+        page,
+        redrawSignal,
+        cache,
+        selection,
+        readAloud,
+        solidBackground,
+        selectionProviderState,
+        selectionPreviewStyle,
+        imageProvider,
+        castColorArgb,
+        castVariantArgb,
+    ) {
+        {
+            redrawSignal.value
             val data = cache.ensure(page)
+            val activeSelection = selectionProviderState.value.invoke()
             val selectedBounds = if (activeSelection != null || page.searchStart != null) {
                 data.textElements
                     .filter {
@@ -3084,32 +3152,55 @@ private fun ScrollPageStack(
                     .map(ReaderElement.Text::bounds)
                     .mergeSelectionBounds()
             } else emptyList()
-            withTransform({ translate(0f, stackOffsetY) }) {
-                drawScrollPageContent(
-                    page,
-                    data,
-                    selection,
-                    readAloud,
-                    activeSelection,
-                    selectedBounds,
-                    selectionPreviewStyle,
-                    solidBackground,
-                    imageProvider = { element -> imagesForDraw[element] ?: cachedImage(element) },
-                    castColorArgb,
-                    castVariantArgb,
-                )
-            }
-        }
-        window.previous?.let { drawOne(it, -it.scrollExtentPx) }
-        drawOne(current, 0f)
-        window.next?.let { next ->
-            drawOne(next, current.scrollExtentPx)
-            window.nextPlus?.let { following ->
-                drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
-            }
+            drawScrollPageContent(
+                page,
+                data,
+                selection,
+                readAloud,
+                activeSelection,
+                selectedBounds,
+                selectionPreviewStyle,
+                solidBackground,
+                imageProvider = imageProvider,
+                castColorArgb = castColorArgb,
+                castVariantArgb = castVariantArgb,
+            )
         }
     }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { translationY = stackOffsetY },
+    ) {
+        Canvas(
+            modifier = Modifier.fillMaxSize(),
+            onDraw = onDraw,
+        )
+    }
 }
+
+private fun ReaderPage.hasSameScrollDrawContent(other: ReaderPage): Boolean =
+    id == other.id &&
+        revision == other.revision &&
+        layoutRevision == other.layoutRevision &&
+        decoration == other.decoration &&
+        searchStart == other.searchStart &&
+        searchEndInclusive == other.searchEndInclusive &&
+        searchIsTitle == other.searchIsTitle &&
+        readAloudParagraphIndex == other.readAloudParagraphIndex &&
+        isPlaceholder == other.isPlaceholder &&
+        widthPx == other.widthPx &&
+        heightPx == other.heightPx &&
+        contentTopPx == other.contentTopPx &&
+        contentBottomPx == other.contentBottomPx &&
+        contentLeftPx == other.contentLeftPx &&
+        contentRightPx == other.contentRightPx &&
+        scrollExtentPx == other.scrollExtentPx &&
+        inlineImagesPreserveScrollLine == other.inlineImagesPreserveScrollLine &&
+        emphasisUnderlineStyle == other.emphasisUnderlineStyle &&
+        chapterTitle == other.chapterTitle &&
+        text === other.text &&
+        elements === other.elements
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageContent(
     page: ReaderPage,
