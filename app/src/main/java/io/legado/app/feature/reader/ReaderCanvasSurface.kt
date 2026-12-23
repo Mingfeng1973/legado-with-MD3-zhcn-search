@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.widget.OverScroller
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -304,6 +306,7 @@ fun ReaderCanvasSurface(
         backgroundImage?.isolatedCopy()
     }
     val animationScope = rememberCoroutineScope()
+    val flingContext = LocalContext.current
     val iosCurl = remember { IosCurlTurn() }
     var googleCurlReady by remember { mutableStateOf(false) }
     val curlDensity = LocalDensity.current.density
@@ -2274,15 +2277,13 @@ fun ReaderCanvasSurface(
                         pageMotionJob = animationScope.launch {
                             scrollMotionActive = true
                             try {
-                                var lastValue = 0f
                                 var boundaryWindow: ReaderPageWindow? = null
                                 var boundaryBlockChapterCross = false
                                 var boundaryOffsetPx = Float.NaN
-                                Animatable(0f).animateDecay(velocity, latestScrollDecay) {
-                                    val delta = value - lastValue
-                                    lastValue = value
+                                fun applyFlingDelta(delta: Float): Boolean {
+                                    if (delta == 0f) return false
                                     val window = currentPageWindow()
-                                    val page = window.current ?: return@animateDecay
+                                    val page = window.current ?: return true
                                     val blockChapterCross = latestFlingNoChapterCross
                                     val canTurnPrevious = if (blockChapterCross) {
                                         window.previous?.id?.chapterIndex == page.id.chapterIndex
@@ -2312,7 +2313,7 @@ fun ReaderCanvasSurface(
                                         scrollOffset + delta < boundaryOffsetPx
                                     ) {
                                         scrollOffset = boundaryOffsetPx
-                                        throw ReaderScrollBoundaryReached()
+                                        return true
                                     }
                                     val result = ReaderScrollPolicy.apply(
                                         scrollOffset,
@@ -2324,7 +2325,43 @@ fun ReaderCanvasSurface(
                                         canTurnNext,
                                     )
                                     applyScrollResult(result, window)
-                                    if (result.hitBoundary) throw ReaderScrollBoundaryReached()
+                                    return result.hitBoundary
+                                }
+                                if (tuningEnabled) {
+                                    var lastValue = 0f
+                                    Animatable(0f).animateDecay(velocity, latestScrollDecay) {
+                                        val delta = value - lastValue
+                                        lastValue = value
+                                        if (applyFlingDelta(delta)) {
+                                            throw ReaderScrollBoundaryReached()
+                                        }
+                                    }
+                                } else {
+                                    // 与静读天下/原生 ScrollView 同一套惯性：OverScroller 使用
+                                    // ViewConfiguration.getScrollFriction() 的减速度，边界处仍走
+                                    // 我们自己的跨章/跨窗口策略。
+                                    val scroller = OverScroller(flingContext)
+                                    scroller.fling(
+                                        0,
+                                        0,
+                                        0,
+                                        velocity.roundToInt(),
+                                        0,
+                                        0,
+                                        Int.MIN_VALUE,
+                                        Int.MAX_VALUE,
+                                    )
+                                    var lastY = 0
+                                    while (scroller.computeScrollOffset()) {
+                                        val y = scroller.currY
+                                        val delta = (y - lastY).toFloat()
+                                        lastY = y
+                                        if (applyFlingDelta(delta)) {
+                                            scroller.abortAnimation()
+                                            break
+                                        }
+                                        withFrameNanos { }
+                                    }
                                 }
                             } catch (_: ReaderScrollBoundaryReached) {
                                 // Reaching the first/last content boundary ends the fling immediately.
