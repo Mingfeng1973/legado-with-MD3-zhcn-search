@@ -3144,6 +3144,43 @@ class ReadBookController(
         }.filterNot { it.isPlaceholder }
     }
 
+    /**
+     * 独立连续滚动内核的原始页面长窗口。
+     *
+     * 只取同一章的普通页面，不做页眉页脚装饰、不提交宿主阅读位置。调用方负责在窗口边缘
+     * 重新居中，并把最终页在停稳时交回 [commitComposeScrollPage]。跨章仍回退原有宿主路径。
+     */
+    fun composeLongScrollPageSlice(
+        pageId: ReaderPageId,
+        beforePages: Int,
+        afterPages: Int,
+    ): List<ReaderPage> {
+        val pages = directReaderPages
+        val center = pages.indexOfFirst { it.id == pageId }
+        if (center < 0) return emptyList()
+        val chapter = pageId.chapterIndex
+        if (pages[center].isPlaceholder) return emptyList()
+        var start = center
+        while (start > 0 && center - start < beforePages &&
+            pages[start - 1].id.chapterIndex == chapter &&
+            !pages[start - 1].isPlaceholder
+        ) {
+            start--
+        }
+        var end = center
+        while (end + 1 < pages.size && end - center < afterPages &&
+            pages[end + 1].id.chapterIndex == chapter &&
+            !pages[end + 1].isPlaceholder
+        ) {
+            end++
+        }
+        return pages.subList(start, end + 1).toList()
+    }
+
+    /** 第一版独立长窗口滚动内核先只对本地书启用；非本地书继续走原有内核。 */
+    fun isLongScrollKernelEnabled(): Boolean =
+        ReadBook.book?.isLocal == true && directReaderPages.isNotEmpty()
+
     private data class StableExtrasKey(
         val selection: ReaderSelection?,
         val aloudPosition: ReaderVisibleTextPosition?,
