@@ -47,6 +47,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -184,6 +185,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -1323,7 +1326,9 @@ fun ReaderCanvasSurface(
         autoReadSpeedSeconds,
         transitionMode,
         isEInkMode,
-        scrollMotionActive,
+        // 自动翻页未启用时不要把滚动动画状态作为组合 key，否则 fling 一结束
+        // scrollMotionActive 变回 false 会让整个阅读画布重组一次，正好卡在快停时。
+        if (autoPageActive) scrollMotionActive else false,
         current.id,
         textSelection,
     ) {
@@ -3005,8 +3010,13 @@ private fun ScrollPageStack(
     // 跨页时新进入窗口的页在此处预热；draw 期 miss 时同步兜底，保正确性不缺字
     // （对照 shutiao 的组合期 ensureTextLayoutCache + 绘制期兜底）。
     val latestPrewarmPages by rememberUpdatedState(prewarmPages)
-    LaunchedEffect(windowProvider()) {
-        val pageWindow = windowProvider()
+    val latestCachedImage by rememberUpdatedState(cachedImage)
+    val latestLoadImage by rememberUpdatedState(loadImage)
+    val latestWindowProvider by rememberUpdatedState(windowProvider)
+    LaunchedEffect(Unit) {
+        snapshotFlow { latestWindowProvider.value() }
+            .distinctUntilChanged()
+            .collectLatest { pageWindow ->
         val windowPages = listOfNotNull(
             pageWindow.previous,
             pageWindow.current,
@@ -3045,20 +3055,21 @@ private fun ScrollPageStack(
         }
         warmPages.forEach { page ->
             page.elements.filterIsInstance<ReaderElement.Image>().forEach { element ->
-                val cached = cachedImage(element)?.takeUnless(Bitmap::isRecycled)
+                val cached = latestCachedImage.value(element)?.takeUnless(Bitmap::isRecycled)
                 val known = pageImages[element]?.takeUnless(Bitmap::isRecycled)
                 val bitmap = when {
                     // 缓存里换成了新 generation（图片刷新）就以它为准
                     cached != null && cached !== known -> cached
                     // 已被字节 LRU 淘汰但组合态还握着：直接复用，不重新解码
                     known != null -> known
-                    else -> loadImage(element)?.takeUnless(Bitmap::isRecycled)
+                    else -> latestLoadImage.value(element)?.takeUnless(Bitmap::isRecycled)
                 }
                 if (bitmap != null && pageImages[element] !== bitmap) {
                     pageImages = pageImages + (element to bitmap)
                 }
             }
         }
+            }
     }
     Canvas(
         modifier = Modifier
@@ -3104,8 +3115,12 @@ private fun ScrollPageStack(
         drawOne(current, 0f)
         window.next?.let { next ->
             drawOne(next, current.scrollExtentPx)
-            window.nextPlus?.let { following ->
-                drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
+            // 窗口只在 offset ∈ [-currentExtent, 0] 内滚动；如果 next 自己已经
+            // 占满一个视口，nextPlus 在换窗之前不可能进入可见区域，省掉这页的重录。
+            if (next.scrollExtentPx < current.scrollViewportExtentPx()) {
+                window.nextPlus?.let { following ->
+                    drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
+                }
             }
         }
     }
