@@ -185,7 +185,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -512,6 +511,8 @@ fun ReaderCanvasSurface(
     // `ScrollPageDelegate.onAnimStart/Stop` 会 `autoPager.pause()/resume()`：两者同时写
     // scrollOffset 会叠加成双倍速度，动画期间必须把自动滚屏挂起。
     var scrollMotionActive by remember { mutableStateOf(false) }
+    // 手指按住拖动跨页时同样不能在跨页那一帧刷新固定页码层；等松手/手势结束再追上。
+    var scrollDragActive by remember { mutableStateOf(false) }
     // 固定页眉/页脚/页码是视口覆盖层，跨页时给 current 换一幅装饰会在同一帧抢滚动
     // 的帧预算（录屏里表现为正文停一帧、页码先变）。惯性/滚动动画期间先保持上一幅，
     // 停稳后再追上；这里只用 snapshotFlow 观察，不能把 scrollMotionActive 放回组合 key，
@@ -519,10 +520,16 @@ fun ReaderCanvasSurface(
     var fixedPageChrome by remember { mutableStateOf(current) }
     LaunchedEffect(Unit) {
         snapshotFlow {
-            currentPageWindow().current to scrollMotionActive
-        }.collect { (page, motionActive) ->
+            currentPageWindow().current to (scrollMotionActive || scrollDragActive)
+        }.collectLatest { (page, motionActive) ->
             if (page != null && !motionActive) {
-                fixedPageChrome = page
+                // 松手瞬间拖动状态先结束、fling 的任务可能后一帧才把
+                // scrollMotionActive 置 true；延后两帧再确认，避免页眉页脚
+                // 刚好在“拖动→惯性”的缝里刷新一次。
+                delay(32)
+                if (!scrollMotionActive && !scrollDragActive) {
+                    fixedPageChrome = page
+                }
             }
         }
     }
@@ -1470,6 +1477,7 @@ fun ReaderCanvasSurface(
                 viewConfiguration.touchSlop,
             )
             awaitEachGesture {
+                try {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 latestReaderInteraction()
                 // 章节滑入/章边界回弹被新手势打断时，直接落定到目标偏移，避免停在半截。
@@ -1878,6 +1886,7 @@ fun ReaderCanvasSurface(
                             // 页面滑不动；认领后只用 moveDelta.y 滚，见下面的 scrollDrag 分支。
                             scrollDrag = transitionMode == ReaderTransitionMode.SCROLL &&
                                     ReaderMainAxisPolicy.isVerticalScroll(total.y, pageTouchSlop)
+                            scrollDragActive = scrollDrag
                             horizontalTurn = !bookmarkDrag && !scrollDrag &&
                                     (if (transitionMode == ReaderTransitionMode.IOS_CURL)
                                         iosCurl.recognizedDirection != null
@@ -2453,6 +2462,9 @@ fun ReaderCanvasSurface(
                             size.height.toFloat(),
                         )
                     )
+                }
+                } finally {
+                    scrollDragActive = false
                 }
             }
         }) {
