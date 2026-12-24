@@ -3134,8 +3134,9 @@ class ReadBookController(
      * 滚动模式预热：返回当前窗口之外、下一帧很可能进入窗口的两页
      * （上一章倒数第二页、下一章再下一页），只预热绘制数据，不改变阅读位置。
      */
-    fun composePrewarmReaderPages(): List<ReaderPage> {
-        val index = directReaderPageIndex ?: return emptyList()
+    fun composePrewarmReaderPages(pageId: ReaderPageId): List<ReaderPage> {
+        val index = directReaderPages.indexOfFirst { it.id == pageId }
+        if (index < 0) return emptyList()
         return listOf(-5, -4, -3, -2, 3, 4, 5, 6).mapNotNull { offset ->
             directReaderPages.getOrNull(index + offset)
         }.filterNot { it.isPlaceholder }
@@ -3146,8 +3147,8 @@ class ReadBookController(
      * 窗口页由 directReaderWindow 装饰，预热数据仍用未装饰页，避免每翻一页都
      * 重复创建 8 份页眉页脚。
      */
-    fun composeStableWindowExtraPages(): List<ReaderPage> {
-        val index = directReaderPageIndex ?: return emptyList()
+    fun composeStableWindowExtraPages(pageId: ReaderPageId): List<ReaderPage> {
+        val index = directReaderPages.indexOfFirst { it.id == pageId }
         val current = directReaderPages.getOrNull(index) ?: return emptyList()
         val offsets = when (current.id.pageIndex % 3) {
             0 -> listOf(-2, 3, 4, 5)
@@ -3168,6 +3169,47 @@ class ReadBookController(
                 aloudParagraphIndex = aloudParagraphIndex,
             )
         }.filterNot { it.isPlaceholder }
+    }
+
+    /**
+     * 连续滚动期间只构造下一/上一页窗口，不提交阅读位置、不发宿主窗口。
+     * 限定同一章：跨章交给宿主原有换章路径，避免在滑动帧里触发章节装载。
+     */
+    fun peekComposeScrollWindow(
+        pageId: ReaderPageId,
+        direction: ReaderTurnDirection,
+    ): ReaderPageWindow? {
+        if (directReaderPages.isEmpty()) return null
+        val index = directReaderPages.indexOfFirst { it.id == pageId }
+        if (index < 0) return null
+        val delta = when (direction) {
+            ReaderTurnDirection.NEXT -> 1
+            ReaderTurnDirection.PREVIOUS -> -1
+        }
+        val navigation = ReaderPageNavigator.move(directReaderPages, index, delta)
+        if (navigation.hitBoundary) return null
+        val source = directReaderPages[index]
+        val target = navigation.window.current ?: return null
+        if (source.isPlaceholder || target.isPlaceholder) return null
+        if (target.id.chapterIndex != source.id.chapterIndex) return null
+        return directReaderWindow(navigation.pageIndex)
+    }
+
+    /**
+     * 拖动/惯性停稳后，把本地窗口最终页一次提交给宿主，恢复阅读进度、页码和正常换窗。
+     */
+    fun commitComposeScrollPage(pageId: ReaderPageId): ReaderPageWindow? {
+        val index = directReaderPages.indexOfFirst { it.id == pageId }
+        if (index < 0) return null
+        val target = directReaderPages[index]
+        val hostChapter = _readerPageWindow.value.current?.id?.chapterIndex
+            ?: ReadBook.durChapterIndex
+        if (target.id.chapterIndex != hostChapter) return null
+        if (!target.isPlaceholder) commitManualReaderPage(index)
+        val window = publishDirectReaderWindow(index)
+        pageChanged = true
+        viewModel.startBackupJob()
+        return window
     }
 
     fun hasNextComposeChapter(): Boolean =
