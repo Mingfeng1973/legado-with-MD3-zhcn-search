@@ -278,6 +278,8 @@ fun ReaderCanvasSurface(
     onBrightnessCancel: (Int) -> Unit = {},
     /** 后台预热当前窗口之外、即将进入窗口的邻页绘制数据（不改变阅读位置）。 */
     prewarmPages: () -> List<ReaderPage> = { emptyList() },
+    /** 稳定大窗口换桶时补充窗口外四页的带装饰页面（不在每页窗口变化时调用）。 */
+    stableWindowPageExtras: () -> List<ReaderPage> = { emptyList() },
 ) {
     // 所有翻页同步换窗：宿主回调直接返回新窗口，先写入 pending 供绘制与
     // 手势立即使用；宿主 StateFlow 回声（同一实例）或外部窗口变化会将其清除。
@@ -460,7 +462,8 @@ fun ReaderCanvasSurface(
     var scrollOffset by scrollOffsetState
     // Shared with ScrollPageStack: warmed when a crossing publishes a new window so
     // the draw pass does not synchronously build text layout on the UI thread.
-    val scrollDrawCache = remember { ScrollPageDrawCache() }
+    // 稳定大窗口会同时保留窗口页与预热页，容量需大于八页，避免预热把当前页挤掉。
+    val scrollDrawCache = remember { ScrollPageDrawCache(14) }
     // 朗读定位 provider 必须延迟求值：这里若用 `rememberUpdatedState { ... scrollOffset }`
     // 包裹，lambda 会在每次组合时重新执行并读到 scrollOffset 这个快照状态，于是拖动/fling
     // 每一帧都会让整个画布重组，并重做一次可见文本扫描（与 436 行「零重组」的意图相悖，
@@ -2495,6 +2498,7 @@ fun ReaderCanvasSurface(
                     cachedImage = cachedImage,
                     loadImage = loadImage,
                     prewarmPages = prewarmPages,
+                    stableWindowPageExtras = stableWindowPageExtras,
                 )
                 if (chapterSwapSnapshotVisible) {
                     Canvas(Modifier.fillMaxSize()) {
@@ -2979,6 +2983,36 @@ private val batteryOutlineState: Drawable.ConstantState? by lazy {
 private fun ReaderPage.scrollViewportExtentPx(): Float =
     (contentBottomPx - contentTopPx).coerceAtLeast(1f)
 
+private fun ReaderPage.hasSameScrollDrawContent(other: ReaderPage): Boolean =
+    id == other.id &&
+        revision == other.revision &&
+        layoutRevision == other.layoutRevision &&
+        decoration == other.decoration &&
+        searchStart == other.searchStart &&
+        searchEndInclusive == other.searchEndInclusive &&
+        searchIsTitle == other.searchIsTitle &&
+        readAloudParagraphIndex == other.readAloudParagraphIndex &&
+        isPlaceholder == other.isPlaceholder &&
+        widthPx == other.widthPx &&
+        heightPx == other.heightPx &&
+        contentTopPx == other.contentTopPx &&
+        contentBottomPx == other.contentBottomPx &&
+        contentLeftPx == other.contentLeftPx &&
+        contentRightPx == other.contentRightPx &&
+        scrollExtentPx == other.scrollExtentPx &&
+        inlineImagesPreserveScrollLine == other.inlineImagesPreserveScrollLine &&
+        emphasisUnderlineStyle == other.emphasisUnderlineStyle &&
+        chapterTitle == other.chapterTitle &&
+        text === other.text &&
+        elements === other.elements
+
+private class ScrollRenderWindowCache {
+    var chapterIndex: Int = -1
+    var bucketStart: Int = -1
+    var layoutRevision: Long = -1L
+    var pages: List<ReaderPage> = emptyList()
+}
+
 @Composable
 private fun ScrollPageStack(
     redrawSignal: State<Long>,
@@ -2993,6 +3027,7 @@ private fun ScrollPageStack(
     cachedImage: (ReaderElement.Image) -> Bitmap?,
     loadImage: suspend (ReaderElement.Image) -> Bitmap?,
     prewarmPages: () -> List<ReaderPage> = { emptyList() },
+    stableWindowPageExtras: () -> List<ReaderPage> = { emptyList() },
 ) {
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
     val castColorArgb = LegadoTheme.colorScheme.onSurface.toArgb()
@@ -3013,21 +3048,127 @@ private fun ScrollPageStack(
     val latestCachedImage by rememberUpdatedState(cachedImage)
     val latestLoadImage by rememberUpdatedState(loadImage)
     val latestWindowProvider by rememberUpdatedState(windowProvider)
+    val stablePageCache = remember { mutableMapOf<ReaderPageId, ReaderPage>() }
+
+    fun stableScrollPage(source: ReaderPage): ReaderPage {
+        val cached = stablePageCache[source.id]
+        if (cached != null && cached.hasSameScrollDrawContent(source)) return cached
+        stablePageCache[source.id] = source
+        return source
+    }
+
+    /**
+     * 稳定大窗口按页号每 3 页分桶：同一桶内渲染同一组 8 页，只有跨到下一桶才换窗。
+     * 章首/章尾或占位页导致 8 页不齐时回退到原来的四页窗口。
+     */
+    val latestStableWindowPageExtras by rememberUpdatedState(stableWindowPageExtras)
+    val renderWindowCache = remember { ScrollRenderWindowCache() }
+
+    fun buildStableRenderWindow(window: ReaderPageWindow): List<ReaderPage> {
+        val windowCurrent = window.current ?: return emptyList()
+        val current = stableScrollPage(windowCurrent)
+        val windowPages = listOfNotNull(window.previous, window.current, window.next, window.nextPlus)
+            .map { stableScrollPage(it) }
+        val bucketStart = current.id.pageIndex - (current.id.pageIndex % 3)
+        val layoutRevision = current.layoutRevision
+        val cache = renderWindowCache
+        if (cache.chapterIndex == current.id.chapterIndex &&
+            cache.bucketStart == bucketStart &&
+            cache.layoutRevision == layoutRevision &&
+            cache.pages.size == 8 &&
+            cache.pages.any { it.id == current.id } &&
+            windowPages.all { page -> cache.pages.any { it.id == page.id } }
+        ) {
+            val windowById = windowPages.associateBy { it.id }
+            var changed = false
+            val updatedPages = cache.pages.map { cached ->
+                val fresh = windowById[cached.id]
+                if (fresh != null && !cached.hasSameScrollDrawContent(fresh)) {
+                    changed = true
+                    fresh
+                } else {
+                    cached
+                }
+            }
+            if (changed) cache.pages = updatedPages
+            stablePageCache.keys.retainAll((cache.pages + windowPages).map { it.id }.toSet())
+            return cache.pages
+        }
+
+        val extras = latestStableWindowPageExtras()
+        val candidates = LinkedHashMap<ReaderPageId, ReaderPage>()
+        fun addCandidate(page: ReaderPage?) {
+            if (page != null) candidates[page.id] = stableScrollPage(page)
+        }
+        windowPages.forEach(::addCandidate)
+        extras.forEach(::addCandidate)
+        val basePageIndex = bucketStart - 2
+        val chapter = current.id.chapterIndex
+        val byPageIndex = candidates.values.asSequence()
+            .filter { it.id.chapterIndex == chapter && !it.isPlaceholder }
+            .associateBy { it.id.pageIndex }
+        val pages = ArrayList<ReaderPage>(8)
+        var complete = !current.isPlaceholder
+        if (complete) {
+            for (pageIndex in basePageIndex..basePageIndex + 7) {
+                val page = byPageIndex[pageIndex]
+                if (page == null) {
+                    complete = false
+                    break
+                }
+                pages += page
+            }
+        }
+        if (complete) {
+            cache.chapterIndex = chapter
+            cache.bucketStart = bucketStart
+            cache.layoutRevision = layoutRevision
+            cache.pages = pages
+            stablePageCache.keys.retainAll((pages + extras + windowPages).map { it.id }.toSet())
+            return pages
+        }
+        cache.pages = emptyList()
+        stablePageCache.keys.retainAll((windowPages + extras).map { it.id }.toSet())
+        return windowPages
+    }
+
+    val renderPagesState = remember {
+        derivedStateOf { buildStableRenderWindow(latestWindowProvider()) }
+    }
+    val renderCurrentTopOffsetState = remember {
+        derivedStateOf {
+            val pages = renderPagesState.value
+            if (pages.isEmpty()) {
+                0f
+            } else {
+                val currentId = latestWindowProvider().current?.id
+                var offset = 0f
+                var found = false
+                for (page in pages) {
+                    if (page.id == currentId) {
+                        found = true
+                        break
+                    }
+                    offset += page.scrollExtentPx
+                }
+                if (found) offset else 0f
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         snapshotFlow { latestWindowProvider() }
             .distinctUntilChanged()
             .collectLatest { pageWindow ->
-        val windowPages = listOfNotNull(
-            pageWindow.previous,
-            pageWindow.current,
-            pageWindow.next,
-            pageWindow.nextPlus,
-        )
-        // 再把窗口外即将进入的两页一起预热：反向跨章需要的上一章倒数第二页、
-        // 正向跨章后目标窗口需要的下一章再下一页。
-        val warmPages = windowPages + latestPrewarmPages().filter { extra ->
-            windowPages.none { it.id == extra.id }
-        }
+                val prewarmPageList = latestPrewarmPages()
+                val windowPages = listOfNotNull(
+                    pageWindow.previous,
+                    pageWindow.current,
+                    pageWindow.next,
+                    pageWindow.nextPlus,
+                )
+                val warmPages = (windowPages + prewarmPageList + renderPagesState.value)
+                    .distinctBy { it.id }
         val windowImages = warmPages.asSequence()
             .flatMap { page -> page.elements.asSequence().filterIsInstance<ReaderElement.Image>() }
             .toSet()
@@ -3071,55 +3212,86 @@ private fun ScrollPageStack(
         }
             }
     }
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer { translationY = offsetYState.floatValue },
+    val latestSelectionProviderState = rememberUpdatedState(selectionProvider)
+    val pageImageProvider: (ReaderElement.Image) -> Bitmap? = remember {
+        { element -> pageImages[element] ?: latestCachedImage(element) }
+    }
+    val onDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(
+        redrawSignal,
+        cache,
+        selection,
+        readAloud,
+        solidBackground,
+        selectionPreviewStyle,
+        pageImageProvider,
+        castColorArgb,
+        castVariantArgb,
     ) {
-        redrawSignal.value
-        // draw 期快照读：页窗口（同步换窗的 pending）变化只重绘不重组；拖拽平移只更新
-        // graphicsLayer 变换，draw 块不执行。相邻页的 y 是栈坐标，整画布随层平移偏移。
-        val window = windowProvider()
-        val current = window.current ?: return@Canvas
-        // 位图加载完成只让这一块重新记录（不重组），灰占位随下一次记录换成真图。
-        val imagesForDraw = pageImages
-        val activeSelection = selectionProvider()
-        fun drawOne(page: ReaderPage, stackOffsetY: Float) {
-            val data = cache.ensure(page)
-            val selectedBounds = if (activeSelection != null || page.searchStart != null) {
-                data.textElements
-                    .filter {
-                        page.isSearchResult(it) ||
-                                activeSelection?.contains(it, page.id.chapterIndex) == true
-                    }
-                    .map(ReaderElement.Text::bounds)
-                    .mergeSelectionBounds()
-            } else emptyList()
-            withTransform({ translate(0f, stackOffsetY) }) {
-                drawScrollPageContent(
-                    page,
-                    data,
-                    selection,
-                    readAloud,
-                    activeSelection,
-                    selectedBounds,
-                    selectionPreviewStyle,
-                    solidBackground,
-                    imageProvider = { element -> imagesForDraw[element] ?: cachedImage(element) },
-                    castColorArgb,
-                    castVariantArgb,
-                )
+        {
+            redrawSignal.value
+            val imagesForDraw = pageImages
+            val activeSelection = latestSelectionProviderState.value.invoke()
+            fun drawOne(page: ReaderPage, stackOffsetY: Float) {
+                val data = cache.ensure(page)
+                val selectedBounds = if (activeSelection != null || page.searchStart != null) {
+                    data.textElements
+                        .filter {
+                            page.isSearchResult(it) ||
+                                    activeSelection?.contains(it, page.id.chapterIndex) == true
+                        }
+                        .map(ReaderElement.Text::bounds)
+                        .mergeSelectionBounds()
+                } else emptyList()
+                withTransform({ translate(0f, stackOffsetY) }) {
+                    drawScrollPageContent(
+                        page,
+                        data,
+                        selection,
+                        readAloud,
+                        activeSelection,
+                        selectedBounds,
+                        selectionPreviewStyle,
+                        solidBackground,
+                        imageProvider = { element ->
+                            imagesForDraw[element] ?: pageImageProvider(element)
+                        },
+                        castColorArgb,
+                        castVariantArgb,
+                    )
+                }
             }
-        }
-        window.previous?.let { drawOne(it, -it.scrollExtentPx) }
-        drawOne(current, 0f)
-        window.next?.let { next ->
-            drawOne(next, current.scrollExtentPx)
-            window.nextPlus?.let { following ->
-                drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
+            val renderPages = renderPagesState.value
+            if (renderPages.isEmpty()) {
+                // 首帧/无窗口兜底：稳定窗口尚未准备好时先按当前四页窗口绘制。
+                val window = latestWindowProvider()
+                val current = window.current
+                if (current != null) {
+                    window.previous?.let { drawOne(it, -it.scrollExtentPx) }
+                    drawOne(current, 0f)
+                    window.next?.let { next ->
+                        drawOne(next, current.scrollExtentPx)
+                        window.nextPlus?.let { following ->
+                            drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
+                        }
+                    }
+                }
+            } else {
+                var stackOffsetY = 0f
+                for (page in renderPages) {
+                    drawOne(page, stackOffsetY)
+                    stackOffsetY += page.scrollExtentPx
+                }
             }
         }
     }
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = offsetYState.floatValue - renderCurrentTopOffsetState.value
+            },
+        onDraw = onDraw,
+    )
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageContent(
