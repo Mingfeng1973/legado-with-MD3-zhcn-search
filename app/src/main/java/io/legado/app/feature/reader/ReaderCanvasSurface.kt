@@ -466,8 +466,8 @@ fun ReaderCanvasSurface(
     DisposableEffect(pageSnapshots) {
         onDispose { pageSnapshots.clear() }
     }
-    // 滚动偏移只在 graphicsLayer 块（layer 属性期）读取：拖拽/fling 帧只更新层变换、
-    // 零重组零重绘（对照 shutiao 的 contentOffset 语义）。
+    // 滚动偏移只在绘制期读取：拖拽/fling 帧零重组，只在 Canvas 里重画屏幕内可见内容
+    // （对照 shutiao 的 contentOffset/可见行语义）。
     val scrollOffsetState = remember { mutableFloatStateOf(0f) }
     var scrollOffset by scrollOffsetState
     // Shared with ScrollPageStack: warmed when a crossing publishes a new window so
@@ -3145,9 +3145,9 @@ private fun ScrollPageStack(
     /**
      * 窗口内正文图片。
      *
-     * 滚动模式一次绘制记录就会画完窗口内四页，而滚动本身只平移图层、不重新记录：图片若在
-     * 记录期没命中，绘制结果里留下的 18% 灰占位会一直挂在屏幕上（#2547 的「滚动时闪烁 /
-     * 偶发变灰」）。所以位图必须像分页模式那样进组合状态——加载完成即换掉占位；
+     * 滚动模式每帧会重画屏幕内可见页，图片若在绘制期没命中，留下的 18% 灰占位会一直挂在
+     * 屏幕上（#2547 的「滚动时闪烁 / 偶发变灰」）。所以位图必须像分页模式那样进组合状态——
+     * 加载完成即换掉占位；
      * 换窗时丢弃窗口外条目，Bitmap 随组合态释放，不额外留一份长期强引用。
      */
     var pageImages by remember { mutableStateOf<Map<ReaderElement.Image, Bitmap>>(emptyMap()) }
@@ -3354,7 +3354,12 @@ private fun ScrollPageStack(
             redrawSignal.value
             val imagesForDraw = pageImages
             val activeSelection = latestSelectionProviderState.value.invoke()
-            fun drawOne(page: ReaderPage, stackOffsetY: Float) {
+            val translationY = offsetYState.floatValue - renderCurrentTopOffsetState.value
+            val viewportHeight = size.height
+            // 即使只画可见页，页内也只遍历/绘制视口附近的元素（对照静读天下的可见行绘制）。
+            // Ruby/斜体可能略超出字框，留两行左右余量。
+            val visibleMarginPx = 256f
+            fun drawOne(page: ReaderPage, screenTopY: Float) {
                 val data = cache.ensure(page)
                 val selectedBounds = if (activeSelection != null || page.searchStart != null) {
                     data.textElements
@@ -3365,7 +3370,7 @@ private fun ScrollPageStack(
                         .map(ReaderElement.Text::bounds)
                         .mergeSelectionBounds()
                 } else emptyList()
-                withTransform({ translate(0f, stackOffsetY) }) {
+                withTransform({ translate(0f, screenTopY) }) {
                     drawScrollPageContent(
                         page,
                         data,
@@ -3380,7 +3385,14 @@ private fun ScrollPageStack(
                         },
                         castColorArgb,
                         castVariantArgb,
+                        visibleTopPx = -screenTopY - visibleMarginPx,
+                        visibleBottomPx = viewportHeight - screenTopY + visibleMarginPx,
                     )
+                }
+            }
+            fun drawIfVisible(page: ReaderPage, screenTopY: Float) {
+                if (screenTopY + page.scrollExtentPx > 0f && screenTopY < viewportHeight) {
+                    drawOne(page, screenTopY)
                 }
             }
             val renderPages = renderPagesState.value
@@ -3389,30 +3401,29 @@ private fun ScrollPageStack(
                 val window = latestWindowProvider()
                 val current = window.current
                 if (current != null) {
-                    window.previous?.let { drawOne(it, -it.scrollExtentPx) }
-                    drawOne(current, 0f)
+                    window.previous?.let { drawIfVisible(it, -it.scrollExtentPx + translationY) }
+                    drawIfVisible(current, translationY)
                     window.next?.let { next ->
-                        drawOne(next, current.scrollExtentPx)
+                        drawIfVisible(next, current.scrollExtentPx + translationY)
                         window.nextPlus?.let { following ->
-                            drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
+                            drawIfVisible(
+                                following,
+                                current.scrollExtentPx + next.scrollExtentPx + translationY,
+                            )
                         }
                     }
                 }
             } else {
                 var stackOffsetY = 0f
                 for (page in renderPages) {
-                    drawOne(page, stackOffsetY)
+                    drawIfVisible(page, stackOffsetY + translationY)
                     stackOffsetY += page.scrollExtentPx
                 }
             }
         }
     }
     Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                translationY = offsetYState.floatValue - renderCurrentTopOffsetState.value
-            },
+        modifier = Modifier.fillMaxSize(),
         onDraw = onDraw,
     )
 }
@@ -3435,6 +3446,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
     elementFilter: ((ReaderElement) -> Boolean)? = null,
     // 放大窗专用：跳过所有背景类装饰（文字底色带/背景图/CSS 背景规则），保证纯白底
     forceWhiteBackground: Boolean = false,
+    // 滚动模式传入屏幕可见段的页面局部 y 范围，避免每帧遍历/绘制整页元素。
+    visibleTopPx: Float = Float.NEGATIVE_INFINITY,
+    visibleBottomPx: Float = Float.POSITIVE_INFINITY,
 ) {
     val native = drawContext.canvas.nativeCanvas
     val visibleDecorationCache = if (selectionPreviewStyle != null && activeSelection != null) {
@@ -3451,12 +3465,23 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
         data.textElements.filterNot { activeSelection.contains(it, page.id.chapterIndex) }
             .mergeBackgroundBounds()
     } else data.textBackgroundBands
+    val hasVisibleRange = visibleTopPx.isFinite() || visibleBottomPx.isFinite()
+    val viewportTextBackgroundBands = if (hasVisibleRange) {
+        visibleTextBackgroundBands.filter {
+            it.bounds.bottom >= visibleTopPx && it.bounds.top <= visibleBottomPx
+        }
+    } else visibleTextBackgroundBands
+    val viewportTextBackgrounds = if (hasVisibleRange) {
+        data.textBackgrounds.filter {
+            it.bounds.bottom >= visibleTopPx && it.bounds.top <= visibleBottomPx
+        }
+    } else data.textBackgrounds
     // 对照旧 `TextLine.drawStyledBackgrounds`：先背景色、再背景图，与翻页模式同一顺序。
     if (!forceWhiteBackground) {
-        visibleTextBackgroundBands.forEach { band ->
+        viewportTextBackgroundBands.forEach { band ->
             drawBackgroundBand(band, selection.toArgb())
         }
-        data.textBackgrounds.forEach { run ->
+        viewportTextBackgrounds.forEach { run ->
             ReaderTextBackgroundLoader.cached(run.image.source)?.let { bitmap ->
                 drawTextBackground(native, bitmap, run, data.textBackgroundPaint)
             }
@@ -3482,6 +3507,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
             data.textDrawRuns
         }
     page.elements.forEach { e ->
+        if (hasVisibleRange && (e.bounds.bottom < visibleTopPx || e.bounds.top > visibleBottomPx)) {
+            return@forEach
+        }
         if (elementFilter != null && !elementFilter(e)) return@forEach
         when (e) {
         is ReaderElement.Text -> {
