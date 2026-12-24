@@ -128,6 +128,7 @@ import io.legado.app.feature.reader.core.model.ReaderPageId
 import io.legado.app.feature.reader.core.model.ReaderPageTip
 import io.legado.app.feature.reader.core.model.ReaderPageWindow
 import io.legado.app.feature.reader.core.model.ReaderRect
+import io.legado.app.feature.reader.core.scroll.LongScrollPageWindow
 import io.legado.app.feature.reader.core.model.ReaderTextStyle
 import io.legado.app.feature.reader.core.model.ReaderTextBackgroundImage
 import io.legado.app.feature.reader.core.model.ReaderTipAlignment
@@ -286,6 +287,11 @@ fun ReaderCanvasSurface(
     peekScrollWindow: (ReaderPageId, ReaderTurnDirection) -> ReaderPageWindow? = { _, _ -> null },
     /** 手势与惯性都停稳后，把本地窗口最终页一次性同步给宿主。 */
     commitScrollPage: (ReaderPageId) -> ReaderPageWindow? = { null },
+    /** 独立长窗口内核的原始页面切片：不装饰、不提交宿主位置。 */
+    loadLongScrollPageSlice: (ReaderPageId, Int, Int) -> List<ReaderPage> =
+        { _, _, _ -> emptyList() },
+    /** 是否启用独立长窗口内核；false 时完全走原阅读器路径。 */
+    useLongScrollKernel: () -> Boolean = { false },
 ) {
     // 所有翻页同步换窗：宿主回调直接返回新窗口，先写入 pending 供绘制与
     // 手势立即使用；宿主 StateFlow 回声（同一实例）或外部窗口变化会将其清除。
@@ -296,6 +302,13 @@ fun ReaderCanvasSurface(
     val latestHostPages by rememberUpdatedState(hostPages)
     val latestPeekScrollWindow by rememberUpdatedState(peekScrollWindow)
     val latestCommitScrollPage by rememberUpdatedState(commitScrollPage)
+    val latestLoadLongScrollPageSlice by rememberUpdatedState(loadLongScrollPageSlice)
+    val latestUseLongScrollKernel by rememberUpdatedState(useLongScrollKernel)
+    val longScrollWindow = remember {
+        LongScrollPageWindow { pageId, before, after ->
+            latestLoadLongScrollPageSlice(pageId, before, after)
+        }
+    }
     val pages = ReaderPageNavigator.resolveWindow(hostPages, pendingPageBase, pendingPageWindow)
     // 手势协程长驻（pointerInput 只在 key 变化时重启），闭包捕获的组合期值会过期；
     // 热路径窗口必须经 rememberUpdatedState 现读。对照旧 View 版每次事件现读
@@ -305,6 +318,13 @@ fun ReaderCanvasSurface(
     fun currentPageWindow(): ReaderPageWindow =
         localScrollWindow
             ?: ReaderPageNavigator.resolveWindow(latestHostPages, pendingPageBase, pendingPageWindow)
+    fun longScrollKernelActive(): Boolean = latestUseLongScrollKernel()
+    /** 滚动中每页的四页视图：独立内核从长窗口切片，旧内核仍逐页向控制器 peek。 */
+    fun peekLocalScrollWindow(pageId: ReaderPageId, direction: ReaderTurnDirection): ReaderPageWindow? {
+        if (!longScrollKernelActive()) return latestPeekScrollWindow(pageId, direction)
+        if (!longScrollWindow.prepare(pageId)) return null
+        return longScrollWindow.peek(pageId, direction)
+    }
     val current = pages.current ?: return
     // 下一章首页若已在窗口里，提前录一张快照；跨章落到它时用来盖住新窗口的首帧重录。
     val nextChapterSnapshotPage = remember(pages) {
@@ -531,14 +551,22 @@ fun ReaderCanvasSurface(
     var fixedPageChrome by remember { mutableStateOf(current) }
     LaunchedEffect(Unit) {
         snapshotFlow {
-            currentPageWindow().current to (scrollMotionActive || scrollDragActive)
-        }.collectLatest { (page, motionActive) ->
-            if (page != null && !motionActive) {
+            Triple(
+                currentPageWindow().current,
+                scrollMotionActive || scrollDragActive,
+                localScrollWindow == null,
+            )
+        }.collectLatest { (page, motionActive, noLocalWindow) ->
+            if (page != null && !motionActive &&
+                (!longScrollKernelActive() || noLocalWindow)
+            ) {
                 // 松手瞬间拖动状态先结束、fling 的任务可能后一帧才把
                 // scrollMotionActive 置 true；延后两帧再确认，避免页眉页脚
                 // 刚好在“拖动→惯性”的缝里刷新一次。
                 delay(32)
-                if (!scrollMotionActive && !scrollDragActive) {
+                if (!scrollMotionActive && !scrollDragActive &&
+                    (!longScrollKernelActive() || localScrollWindow == null)
+                ) {
                     fixedPageChrome = page
                 }
             }
@@ -569,6 +597,20 @@ fun ReaderCanvasSurface(
                         }
                     }
                 }
+            }
+        }
+    }
+    // 独立长窗口内核：进入滚动模式、宿主换页/换章或重排后把窗口放在当前页附近。
+    // 窗口内普通翻页不会触发这里，只有真正离开窗口才重新取切片。
+    var longScrollLoadedLayoutRevision by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(current.id, current.layoutRevision, transitionMode) {
+        if (transitionMode == ReaderTransitionMode.SCROLL && longScrollKernelActive()) {
+            val anchorPageId = localScrollWindow?.current?.id ?: current.id
+            if (longScrollLoadedLayoutRevision != current.layoutRevision) {
+                longScrollWindow.recenter(anchorPageId)
+                longScrollLoadedLayoutRevision = current.layoutRevision
+            } else {
+                longScrollWindow.prepare(anchorPageId)
             }
         }
     }
@@ -856,7 +898,7 @@ fun ReaderCanvasSurface(
             // 普通跨页只推进本地窗口：宿主 current、页码和进度都不动，因此不会每翻一页
             // 就重组整块阅读画布。到章边界（本地预取拒绝）才先把宿主同步到当前本地页，
             // 再走原来的宿主跨页流程。
-            val localNext = latestPeekScrollWindow(localCurrentId, direction)
+            val localNext = peekLocalScrollWindow(localCurrentId, direction)
             if (localNext != null) {
                 localScrollWindow = localNext
                 scrollOffset = result.offsetPx
@@ -873,7 +915,7 @@ fun ReaderCanvasSurface(
             }
         } else if (localCurrentId != null && (scrollDragActive || scrollMotionActive)) {
             // 第一次跨页时才进入本地窗口；只处理真实同章页，加载页/章边界仍走宿主。
-            val localNext = latestPeekScrollWindow(localCurrentId, direction)
+            val localNext = peekLocalScrollWindow(localCurrentId, direction)
             if (localNext != null) {
                 localScrollWindow = localNext
                 scrollOffset = result.offsetPx
@@ -2608,6 +2650,20 @@ fun ReaderCanvasSurface(
                     prewarmPages = prewarmPages,
                     stableWindowPageExtras = stableWindowPageExtras,
                     prebuildStableWindowExtras = prebuildStableWindowExtras,
+                    externalPageList = {
+                        if (!longScrollKernelActive()) {
+                            emptyList()
+                        } else {
+                            val currentId = currentPageWindow().current?.id
+                            val windowPages = longScrollWindow.pages
+                            if (currentId != null && windowPages.any { it.id == currentId }) {
+                                windowPages
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    },
+                    externalWindowRevision = { longScrollWindow.revision },
                 )
                 if (chapterSwapSnapshotVisible) {
                     Canvas(Modifier.fillMaxSize()) {
@@ -3138,6 +3194,10 @@ private fun ScrollPageStack(
     prewarmPages: (ReaderPageId) -> List<ReaderPage> = { emptyList() },
     stableWindowPageExtras: (ReaderPageId) -> List<ReaderPage> = { emptyList() },
     prebuildStableWindowExtras: (ReaderPageId) -> Unit = {},
+    /** 独立长窗口内核直接提供原始页列表；为空时退回原稳定装饰窗口。 */
+    externalPageList: (() -> List<ReaderPage>)? = null,
+    /** 长窗口重新居中的版本号；只用于触发预热，不参与绘制内容相等比较。 */
+    externalWindowRevision: () -> Long = { 0L },
 ) {
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
     val castColorArgb = LegadoTheme.colorScheme.onSurface.toArgb()
@@ -3159,6 +3219,8 @@ private fun ScrollPageStack(
     val latestCachedImage by rememberUpdatedState(cachedImage)
     val latestLoadImage by rememberUpdatedState(loadImage)
     val latestWindowProvider by rememberUpdatedState(windowProvider)
+    val latestExternalPageList by rememberUpdatedState(externalPageList)
+    val latestExternalWindowRevision by rememberUpdatedState(externalWindowRevision)
     val stablePageCache = remember { mutableMapOf<ReaderPageId, ReaderPage>() }
 
     fun stableScrollPage(source: ReaderPage): ReaderPage {
@@ -3244,7 +3306,15 @@ private fun ScrollPageStack(
     }
 
     val renderPagesState = remember {
-        derivedStateOf { buildStableRenderWindow(latestWindowProvider()) }
+        derivedStateOf {
+            val external = latestExternalPageList?.invoke().orEmpty()
+            val currentId = latestWindowProvider().current?.id
+            if (external.isNotEmpty() && currentId != null && external.any { it.id == currentId }) {
+                external
+            } else {
+                buildStableRenderWindow(latestWindowProvider())
+            }
+        }
     }
     val renderCurrentTopOffsetState = remember {
         derivedStateOf {
@@ -3268,22 +3338,38 @@ private fun ScrollPageStack(
     }
 
     LaunchedEffect(Unit) {
-        snapshotFlow { latestWindowProvider() }
+        snapshotFlow {
+            latestWindowProvider() to latestExternalWindowRevision()
+        }
             .distinctUntilChanged()
-            .collectLatest { pageWindow ->
+            .collectLatest { (pageWindow, _) ->
                 val current = pageWindow.current
                 val next = pageWindow.next
-                val prewarmPageList = pageWindow.current?.id?.let { id ->
-                    latestPrewarmPages(id)
-                } ?: emptyList()
                 val windowPages = listOfNotNull(
                     pageWindow.previous,
                     pageWindow.current,
                     pageWindow.next,
                     pageWindow.nextPlus,
                 )
-                val warmPages = (windowPages + prewarmPageList + renderPagesState.value)
-                    .distinctBy { it.id }
+                val externalPages = latestExternalPageList?.invoke().orEmpty()
+                val externalCurrentIndex = if (externalPages.isNotEmpty() && current != null) {
+                    externalPages.indexOfFirst { it.id == current.id }
+                } else {
+                    -1
+                }
+                val warmPages = when {
+                    externalCurrentIndex >= 0 -> {
+                        val start = (externalCurrentIndex - 4).coerceAtLeast(0)
+                        val end = (externalCurrentIndex + 9).coerceAtMost(externalPages.size)
+                        externalPages.subList(start, end)
+                    }
+                    externalPages.isNotEmpty() -> windowPages
+                    else -> {
+                        val prewarmPageList = current?.id?.let { latestPrewarmPages(it) } ?: emptyList()
+                        (windowPages + prewarmPageList + renderPagesState.value)
+                            .distinctBy { it.id }
+                    }
+                }
         val windowImages = warmPages.asSequence()
             .flatMap { page -> page.elements.asSequence().filterIsInstance<ReaderElement.Image>() }
             .toSet()
@@ -3325,7 +3411,8 @@ private fun ScrollPageStack(
                 }
             }
         }
-                if (current != null && next != null &&
+                if (externalCurrentIndex < 0 &&
+                    current != null && next != null &&
                     current.id.pageIndex % 4 == 3 &&
                     next.id.chapterIndex == current.id.chapterIndex &&
                     !next.isPlaceholder
