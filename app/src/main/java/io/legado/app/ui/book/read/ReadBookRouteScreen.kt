@@ -915,6 +915,8 @@ fun ReadBookRouteScreen(
                     onVisibleBodyTextPositionProvider = controller::setComposeVisibleBodyTextPositionProvider,
                     prewarmPages = controller::composePrewarmReaderPages,
                     stableWindowPageExtras = controller::composeStableWindowExtraPages,
+                    peekScrollWindow = controller::peekComposeScrollWindow,
+                    commitScrollPage = controller::commitComposeScrollPage,
                 )
                 ReaderPerfTrace.marker("compose.canvas.end")
             }
