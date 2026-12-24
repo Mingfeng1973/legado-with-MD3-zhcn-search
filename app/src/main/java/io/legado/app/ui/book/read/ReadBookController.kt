@@ -965,6 +965,43 @@ class ReadBookController(
         publishReaderPageWindow()
     }
 
+    private fun decorateDirectReaderPage(
+        page: ReaderPage?,
+        pageIndex: Int,
+        selection: ReaderSelection?,
+        aloudPosition: ReaderVisibleTextPosition?,
+        aloudParagraphIndex: Int?,
+    ): ReaderPage? = page?.let { source ->
+        val chapterPageCount = directReaderChapterPageCounts[source.id.chapterIndex] ?: 0
+        val contentPadding = layoutController.viewport.value?.contentPadding ?: ReaderPadding()
+        val decorated = source.copy(
+            decoration = LegacyReaderPageDecorationFactory.create(
+                page = source,
+                chapterPageCount = chapterPageCount,
+                time = viewModel.pageTime,
+                batteryPercent = viewModel.pageBatteryPercent,
+                hasBookmark = hasBookmarkOnComposePage(pageIndex),
+                contentPaddingLeftPx = contentPadding.left,
+                contentPaddingTopPx = contentPadding.top,
+                contentPaddingRightPx = contentPadding.right,
+                contentPaddingBottomPx = contentPadding.bottom,
+            ),
+            revision = source.revision xor viewModel.pageTime.hashCode().toLong()
+                xor viewModel.pageBatteryPercent.toLong(),
+        )
+        val pageHasSearchSelection = selection?.chapterIndex == source.id.chapterIndex
+        val pageHasAloudParagraph = aloudPosition?.chapterIndex == source.id.chapterIndex &&
+            aloudParagraphIndex != null
+        decorated.copy(
+            searchStart = selection?.anchor?.takeIf { pageHasSearchSelection },
+            searchEndInclusive = selection?.focus?.takeIf { pageHasSearchSelection },
+            searchIsTitle = selection?.anchorIsTitle == true,
+            readAloudParagraphIndex = aloudParagraphIndex.takeIf { pageHasAloudParagraph },
+            revision = decorated.revision xor (selection?.hashCode()?.toLong() ?: 0L) xor
+                    (aloudPosition?.hashCode()?.toLong() ?: 0L),
+        )
+    }
+
     private fun directReaderWindow(index: Int): ReaderPageWindow {
         // 旧 View 的取页器在 `pageSource.msg != null` 时把 cur/prev/next/nextPlus 全换成消息页
         // （`TextPageFactory.kt:93-131`）：正文让位，页眉页脚照旧。这里同样整窗替换，消息因此
@@ -1006,39 +1043,16 @@ class ReadBookController(
         val aloudParagraphIndex = aloudPosition?.let { (chapterIndex, chapterPosition) ->
             ReaderPageNavigator.bodyParagraphAt(directReaderPages, chapterIndex, chapterPosition)
         }
-        fun highlight(page: io.legado.app.feature.reader.core.model.ReaderPage?, pageIndex: Int) = page?.let { source ->
-            val chapterPageCount = directReaderChapterPageCounts[source.id.chapterIndex] ?: 0
-            val contentPadding = layoutController.viewport.value?.contentPadding ?: ReaderPadding()
-            val decorated = source.copy(
-                decoration = LegacyReaderPageDecorationFactory.create(
-                    page = source,
-                    chapterPageCount = chapterPageCount,
-                    time = viewModel.pageTime,
-                    batteryPercent = viewModel.pageBatteryPercent,
-                    hasBookmark = hasBookmarkOnComposePage(pageIndex),
-                    contentPaddingLeftPx = contentPadding.left,
-                    contentPaddingTopPx = contentPadding.top,
-                    contentPaddingRightPx = contentPadding.right,
-                    contentPaddingBottomPx = contentPadding.bottom,
-                ),
-                revision = source.revision xor viewModel.pageTime.hashCode().toLong()
-                    xor viewModel.pageBatteryPercent.toLong(),
-            )
-            val pageHasSearchSelection = selection?.chapterIndex == source.id.chapterIndex
-            val pageHasAloudParagraph = aloudPosition?.chapterIndex == source.id.chapterIndex &&
-                aloudParagraphIndex != null
-            decorated.copy(
-                // Search/read-aloud state must not clone every glyph in the visible window:
-                // scroll draw data is keyed by the immutable layout element list.  The Canvas
-                // resolves these compact dynamic ranges while drawing.
-                searchStart = selection?.anchor?.takeIf { pageHasSearchSelection },
-                searchEndInclusive = selection?.focus?.takeIf { pageHasSearchSelection },
-                searchIsTitle = selection?.anchorIsTitle == true,
-                readAloudParagraphIndex = aloudParagraphIndex.takeIf { pageHasAloudParagraph },
-                revision = decorated.revision xor (selection?.hashCode()?.toLong() ?: 0L) xor
-                        (aloudPosition?.hashCode()?.toLong() ?: 0L),
-            )
-        }
+        fun highlight(
+            page: ReaderPage?,
+            pageIndex: Int,
+        ): ReaderPage? = decorateDirectReaderPage(
+            page = page,
+            pageIndex = pageIndex,
+            selection = selection,
+            aloudPosition = aloudPosition,
+            aloudParagraphIndex = aloudParagraphIndex,
+        )
         val nextPlus = if (streamingChapter != null && nextPlusPage == null) {
             // 本章还有没成型的页：第三槽按旧 `TextPageFactory.nextPlusPage` 的 `!isCompleted`
             // 分支给"加载中"页，而不是"继续滑动以加载下一章…"（那是下一章内容之后才出现的提示）。
@@ -3122,10 +3136,38 @@ class ReadBookController(
      */
     fun composePrewarmReaderPages(): List<ReaderPage> {
         val index = directReaderPageIndex ?: return emptyList()
-        return listOfNotNull(
-            directReaderPages.getOrNull(index - 2),
-            directReaderPages.getOrNull(index + 3),
-        ).filterNot { it.isPlaceholder }
+        return listOf(-5, -4, -3, -2, 3, 4, 5, 6).mapNotNull { offset ->
+            directReaderPages.getOrNull(index + offset)
+        }.filterNot { it.isPlaceholder }
+    }
+
+    /**
+     * 稳定大窗口每 3 页换一次桶；这里只装饰当前桶里不在四页窗口内的那 4 页。
+     * 窗口页由 directReaderWindow 装饰，预热数据仍用未装饰页，避免每翻一页都
+     * 重复创建 8 份页眉页脚。
+     */
+    fun composeStableWindowExtraPages(): List<ReaderPage> {
+        val index = directReaderPageIndex ?: return emptyList()
+        val current = directReaderPages.getOrNull(index) ?: return emptyList()
+        val offsets = when (current.id.pageIndex % 3) {
+            0 -> listOf(-2, 3, 4, 5)
+            1 -> listOf(-3, -2, 3, 4)
+            else -> listOf(-4, -3, -2, 3)
+        }
+        val selection = searchSelection
+        val aloudPosition = readAloudPosition
+        val aloudParagraphIndex = aloudPosition?.let { (chapterIndex, chapterPosition) ->
+            ReaderPageNavigator.bodyParagraphAt(directReaderPages, chapterIndex, chapterPosition)
+        }
+        return offsets.mapNotNull { offset ->
+            decorateDirectReaderPage(
+                page = directReaderPages.getOrNull(index + offset),
+                pageIndex = index + offset,
+                selection = selection,
+                aloudPosition = aloudPosition,
+                aloudParagraphIndex = aloudParagraphIndex,
+            )
+        }.filterNot { it.isPlaceholder }
     }
 
     fun hasNextComposeChapter(): Boolean =
