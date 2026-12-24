@@ -185,6 +185,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -511,6 +512,20 @@ fun ReaderCanvasSurface(
     // `ScrollPageDelegate.onAnimStart/Stop` 会 `autoPager.pause()/resume()`：两者同时写
     // scrollOffset 会叠加成双倍速度，动画期间必须把自动滚屏挂起。
     var scrollMotionActive by remember { mutableStateOf(false) }
+    // 固定页眉/页脚/页码是视口覆盖层，跨页时给 current 换一幅装饰会在同一帧抢滚动
+    // 的帧预算（录屏里表现为正文停一帧、页码先变）。惯性/滚动动画期间先保持上一幅，
+    // 停稳后再追上；这里只用 snapshotFlow 观察，不能把 scrollMotionActive 放回组合 key，
+    // 否则它一开始/结束又会重组整个阅读画布。
+    var fixedPageChrome by remember { mutableStateOf(current) }
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            currentPageWindow().current to scrollMotionActive
+        }.collect { (page, motionActive) ->
+            if (page != null && !motionActive) {
+                fixedPageChrome = page
+            }
+        }
+    }
     var textSelection by remember { mutableStateOf<ReaderSelection?>(null) }
     // API 28+ 的平台放大镜直接采样当前 Compose View；未指定 sourceCenter 时会立即隐藏。
     // 采样点始终是正在移动的文字端点，而不是被把手遮挡的手指位置。
@@ -2728,7 +2743,7 @@ fun ReaderCanvasSurface(
             }
         }
         if (ReaderViewportLayerPolicy.usesFixedPageChrome(transitionMode)) {
-            ReaderPageDecorationOverlay(current, Modifier.fillMaxSize())
+            ReaderPageDecorationOverlay(fixedPageChrome, Modifier.fillMaxSize())
         }
         val hiddenHandleEndpoint = selectionDragEndpoint.takeIf {
             selectionDragHandleCenter != null
