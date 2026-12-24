@@ -862,7 +862,7 @@ fun ReaderCanvasSurface(
             if (latestCommitScrollPage(localCurrentId) == null) {
                 val current = window.current
                 scrollOffset = if (crossing == ReaderScrollCrossing.NEXT && current != null) {
-                    minOf(0f, current.scrollViewportExtentPx() - current.scrollExtentPx())
+                    minOf(0f, current.scrollViewportExtentPx() - current.scrollExtentPx)
                 } else {
                     0f
                 }
