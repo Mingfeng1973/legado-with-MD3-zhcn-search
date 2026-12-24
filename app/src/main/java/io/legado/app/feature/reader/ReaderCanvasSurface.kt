@@ -3014,7 +3014,7 @@ private fun ScrollPageStack(
     val latestLoadImage by rememberUpdatedState(loadImage)
     val latestWindowProvider by rememberUpdatedState(windowProvider)
     LaunchedEffect(Unit) {
-        snapshotFlow { latestWindowProvider.value() }
+        snapshotFlow { latestWindowProvider() }
             .distinctUntilChanged()
             .collectLatest { pageWindow ->
         val windowPages = listOfNotNull(
@@ -3055,14 +3055,14 @@ private fun ScrollPageStack(
         }
         warmPages.forEach { page ->
             page.elements.filterIsInstance<ReaderElement.Image>().forEach { element ->
-                val cached = latestCachedImage.value(element)?.takeUnless(Bitmap::isRecycled)
+                val cached = latestCachedImage(element)?.takeUnless(Bitmap::isRecycled)
                 val known = pageImages[element]?.takeUnless(Bitmap::isRecycled)
                 val bitmap = when {
                     // 缓存里换成了新 generation（图片刷新）就以它为准
                     cached != null && cached !== known -> cached
                     // 已被字节 LRU 淘汰但组合态还握着：直接复用，不重新解码
                     known != null -> known
-                    else -> latestLoadImage.value(element)?.takeUnless(Bitmap::isRecycled)
+                    else -> latestLoadImage(element)?.takeUnless(Bitmap::isRecycled)
                 }
                 if (bitmap != null && pageImages[element] !== bitmap) {
                     pageImages = pageImages + (element to bitmap)
