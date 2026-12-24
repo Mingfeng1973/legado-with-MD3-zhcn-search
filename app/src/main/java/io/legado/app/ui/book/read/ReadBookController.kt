@@ -642,6 +642,7 @@ class ReadBookController(
     }
 
     private fun updateReaderPageWindow(value: ReaderPageWindow): ReaderPageWindow {
+        clearPrebuiltStableWindowExtras()
         val previous = _readerPageWindow.value.current
         val next = value.current
         if (previous?.id != next?.id || previous?.layoutRevision != next?.layoutRevision) {
@@ -935,6 +936,7 @@ class ReadBookController(
     }
 
     private fun rebuildDirectReaderPages() {
+        clearPrebuiltStableWindowExtras()
         readerChapterPaginationJobs.values.forEach { it.job.cancel() }
         readerChapterPaginationJobs.clear()
         directReaderLayoutKey = null
@@ -3142,33 +3144,134 @@ class ReadBookController(
         }.filterNot { it.isPlaceholder }
     }
 
-    /**
-     * 稳定大窗口每 3 页换一次桶；这里只装饰当前桶里不在四页窗口内的那 4 页。
-     * 窗口页由 directReaderWindow 装饰，预热数据仍用未装饰页，避免每翻一页都
-     * 重复创建 8 份页眉页脚。
-     */
-    fun composeStableWindowExtraPages(pageId: ReaderPageId): List<ReaderPage> {
+    private data class StableExtrasKey(
+        val selection: ReaderSelection?,
+        val aloudPosition: ReaderVisibleTextPosition?,
+        val aloudParagraphIndex: Int?,
+        val chapterPageCounts: List<Int>,
+        val contentPadding: ReaderPadding,
+        val bookmarkFlags: List<Boolean>,
+        val paginationGeneration: Long,
+        val chapterSize: Int,
+        val message: String?,
+        val bookUrl: String?,
+        val bookName: String?,
+        val pageTime: String,
+        val batteryPercent: Int,
+    )
+
+    private data class StableExtrasSpec(
+        val pageId: ReaderPageId,
+        val index: Int,
+        val offsets: List<Int>,
+        val sources: List<ReaderPage?>,
+        val key: StableExtrasKey,
+    )
+
+    private var prebuiltStableExtrasPageId: ReaderPageId? = null
+    private var prebuiltStableExtrasSources: List<ReaderPage?> = emptyList()
+    private var prebuiltStableExtrasKey: StableExtrasKey? = null
+    private var prebuiltStableExtrasPages: List<ReaderPage> = emptyList()
+
+    private fun stableExtrasOffsets(pageIndex: Int): List<Int> = when (pageIndex % 4) {
+        0 -> listOf(-2, 3, 4, 5)
+        1 -> listOf(-3, -2, 3, 4)
+        2 -> listOf(-4, -3, -2, 3)
+        else -> listOf(-5, -4, -3, -2)
+    }
+
+    private fun stableExtrasSpec(pageId: ReaderPageId): StableExtrasSpec? {
         val index = directReaderPages.indexOfFirst { it.id == pageId }
-        val current = directReaderPages.getOrNull(index) ?: return emptyList()
-        val offsets = when (current.id.pageIndex % 3) {
-            0 -> listOf(-2, 3, 4, 5)
-            1 -> listOf(-3, -2, 3, 4)
-            else -> listOf(-4, -3, -2, 3)
-        }
+        if (index < 0) return null
+        val current = directReaderPages.getOrNull(index) ?: return null
+        val offsets = stableExtrasOffsets(current.id.pageIndex)
+        val sources = offsets.map { directReaderPages.getOrNull(index + it) }
         val selection = searchSelection
         val aloudPosition = readAloudPosition
         val aloudParagraphIndex = aloudPosition?.let { (chapterIndex, chapterPosition) ->
             ReaderPageNavigator.bodyParagraphAt(directReaderPages, chapterIndex, chapterPosition)
         }
-        return offsets.mapNotNull { offset ->
+        val chapterPageCounts = sources.map { source ->
+            source?.let { directReaderChapterPageCounts[it.id.chapterIndex] ?: 0 } ?: 0
+        }
+        val bookmarkFlags = offsets.map { offset ->
+            val extraIndex = index + offset
+            extraIndex in directReaderPages.indices && hasBookmarkOnComposePage(extraIndex)
+        }
+        val contentPadding = layoutController.viewport.value?.contentPadding ?: ReaderPadding()
+        val key = StableExtrasKey(
+            selection = selection,
+            aloudPosition = aloudPosition,
+            aloudParagraphIndex = aloudParagraphIndex,
+            chapterPageCounts = chapterPageCounts,
+            contentPadding = contentPadding,
+            bookmarkFlags = bookmarkFlags,
+            paginationGeneration = ReadBook.readerPaginationGeneration,
+            chapterSize = ReadBook.chapterSize,
+            message = ReadBook.msg,
+            bookUrl = ReadBook.book?.bookUrl,
+            bookName = ReadBook.book?.name,
+            pageTime = viewModel.pageTime,
+            batteryPercent = viewModel.pageBatteryPercent,
+        )
+        return StableExtrasSpec(pageId, index, offsets, sources, key)
+    }
+
+    private fun buildStableExtras(spec: StableExtrasSpec): List<ReaderPage> {
+        val selection = spec.key.selection
+        val aloudPosition = spec.key.aloudPosition
+        val aloudParagraphIndex = spec.key.aloudParagraphIndex
+        return spec.offsets.mapNotNull { offset ->
             decorateDirectReaderPage(
-                page = directReaderPages.getOrNull(index + offset),
-                pageIndex = index + offset,
+                page = directReaderPages.getOrNull(spec.index + offset),
+                pageIndex = spec.index + offset,
                 selection = selection,
                 aloudPosition = aloudPosition,
                 aloudParagraphIndex = aloudParagraphIndex,
             )
         }.filterNot { it.isPlaceholder }
+    }
+
+    private fun hasValidPrebuiltStableExtras(spec: StableExtrasSpec): Boolean {
+        if (prebuiltStableExtrasPageId != spec.pageId) return false
+        if (prebuiltStableExtrasKey != spec.key) return false
+        if (prebuiltStableExtrasSources.size != spec.sources.size) return false
+        for (i in spec.sources.indices) {
+            if (prebuiltStableExtrasSources[i] !== spec.sources[i]) return false
+        }
+        return true
+    }
+
+    private fun clearPrebuiltStableWindowExtras() {
+        prebuiltStableExtrasPageId = null
+        prebuiltStableExtrasSources = emptyList()
+        prebuiltStableExtrasKey = null
+        prebuiltStableExtrasPages = emptyList()
+    }
+
+    /**
+     * 在当前桶最后一页到达时，提前把下一桶的 4 个窗口外页面装饰建好。
+     * 换桶帧只需要取缓存，避免同时做 Canvas 重录和 4 页装饰。
+     */
+    fun prebuildStableWindowExtraPages(pageId: ReaderPageId) {
+        val spec = stableExtrasSpec(pageId) ?: return
+        if (hasValidPrebuiltStableExtras(spec)) return
+        val pages = buildStableExtras(spec)
+        prebuiltStableExtrasPageId = spec.pageId
+        prebuiltStableExtrasSources = spec.sources
+        prebuiltStableExtrasKey = spec.key
+        prebuiltStableExtrasPages = pages
+    }
+
+    /**
+     * 稳定大窗口每 4 页换一次桶；这里只装饰当前桶里不在四页窗口内的那 4 页。
+     * 窗口页由 directReaderWindow 装饰，预热数据仍用未装饰页，避免每翻一页都
+     * 重复创建 8 份页眉页脚。若上一页到达时已经预构建且输入未变，直接复用。
+     */
+    fun composeStableWindowExtraPages(pageId: ReaderPageId): List<ReaderPage> {
+        val spec = stableExtrasSpec(pageId) ?: return emptyList()
+        if (hasValidPrebuiltStableExtras(spec)) return prebuiltStableExtrasPages
+        return buildStableExtras(spec)
     }
 
     /**
