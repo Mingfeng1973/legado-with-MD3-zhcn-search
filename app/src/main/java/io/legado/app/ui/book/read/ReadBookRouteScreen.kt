@@ -915,6 +915,7 @@ fun ReadBookRouteScreen(
                     onVisibleBodyTextPositionProvider = controller::setComposeVisibleBodyTextPositionProvider,
                     prewarmPages = controller::composePrewarmReaderPages,
                     stableWindowPageExtras = controller::composeStableWindowExtraPages,
+                    prebuildStableWindowExtras = controller::prebuildStableWindowExtraPages,
                     peekScrollWindow = controller::peekComposeScrollWindow,
                     commitScrollPage = controller::commitComposeScrollPage,
                 )
