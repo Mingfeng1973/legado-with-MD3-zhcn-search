@@ -3115,12 +3115,8 @@ private fun ScrollPageStack(
         drawOne(current, 0f)
         window.next?.let { next ->
             drawOne(next, current.scrollExtentPx)
-            // 窗口只在 offset ∈ [-currentExtent, 0] 内滚动；如果 next 自己已经
-            // 占满一个视口，nextPlus 在换窗之前不可能进入可见区域，省掉这页的重录。
-            if (next.scrollExtentPx < current.scrollViewportExtentPx()) {
-                window.nextPlus?.let { following ->
-                    drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
-                }
+            window.nextPlus?.let { following ->
+                drawOne(following, current.scrollExtentPx + next.scrollExtentPx)
             }
         }
     }
