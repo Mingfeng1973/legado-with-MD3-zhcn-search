@@ -918,6 +918,8 @@ fun ReadBookRouteScreen(
                     prebuildStableWindowExtras = controller::prebuildStableWindowExtraPages,
                     peekScrollWindow = controller::peekComposeScrollWindow,
                     commitScrollPage = controller::commitComposeScrollPage,
+                    loadLongScrollPageSlice = controller::composeLongScrollPageSlice,
+                    useLongScrollKernel = controller::isLongScrollKernelEnabled,
                 )
                 ReaderPerfTrace.marker("compose.canvas.end")
             }
