@@ -280,6 +280,8 @@ fun ReaderCanvasSurface(
     prewarmPages: (ReaderPageId) -> List<ReaderPage> = { emptyList() },
     /** 稳定大窗口换桶时补充窗口外四页的带装饰页面（不在每页窗口变化时调用）。 */
     stableWindowPageExtras: (ReaderPageId) -> List<ReaderPage> = { emptyList() },
+    /** 快换桶前，按下一桶当前页提前构建窗口外四页装饰（只预热，不改阅读位置）。 */
+    prebuildStableWindowExtras: (ReaderPageId) -> Unit = {},
     /** 滚动中按本地当前页取下一窗口；不推进宿主阅读位置，避免跨页重组整块画布。 */
     peekScrollWindow: (ReaderPageId, ReaderTurnDirection) -> ReaderPageWindow? = { _, _ -> null },
     /** 手势与惯性都停稳后，把本地窗口最终页一次性同步给宿主。 */
@@ -470,8 +472,9 @@ fun ReaderCanvasSurface(
     var scrollOffset by scrollOffsetState
     // Shared with ScrollPageStack: warmed when a crossing publishes a new window so
     // the draw pass does not synchronously build text layout on the UI thread.
-    // 稳定大窗口会同时保留窗口页与预热页，容量需大于八页，避免预热把当前页挤掉。
-    val scrollDrawCache = remember { ScrollPageDrawCache(14) }
+    // 每 4 页换桶前，预热会同时保留当前窗口、下一桶和前后预热页（最多约 15 页）；
+    // 容量留到 18，避免下一窗口数据在换桶前被挤掉后又同步重建。
+    val scrollDrawCache = remember { ScrollPageDrawCache(18) }
     // 朗读定位 provider 必须延迟求值：这里若用 `rememberUpdatedState { ... scrollOffset }`
     // 包裹，lambda 会在每次组合时重新执行并读到 scrollOffset 这个快照状态，于是拖动/fling
     // 每一帧都会让整个画布重组，并重做一次可见文本扫描（与 436 行「零重组」的意图相悖，
@@ -2604,6 +2607,7 @@ fun ReaderCanvasSurface(
                     loadImage = loadImage,
                     prewarmPages = prewarmPages,
                     stableWindowPageExtras = stableWindowPageExtras,
+                    prebuildStableWindowExtras = prebuildStableWindowExtras,
                 )
                 if (chapterSwapSnapshotVisible) {
                     Canvas(Modifier.fillMaxSize()) {
@@ -3133,6 +3137,7 @@ private fun ScrollPageStack(
     loadImage: suspend (ReaderElement.Image) -> Bitmap?,
     prewarmPages: (ReaderPageId) -> List<ReaderPage> = { emptyList() },
     stableWindowPageExtras: (ReaderPageId) -> List<ReaderPage> = { emptyList() },
+    prebuildStableWindowExtras: (ReaderPageId) -> Unit = {},
 ) {
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
     val castColorArgb = LegadoTheme.colorScheme.onSurface.toArgb()
@@ -3150,6 +3155,7 @@ private fun ScrollPageStack(
     // 跨页时新进入窗口的页在此处预热；draw 期 miss 时同步兜底，保正确性不缺字
     // （对照 shutiao 的组合期 ensureTextLayoutCache + 绘制期兜底）。
     val latestPrewarmPages by rememberUpdatedState(prewarmPages)
+    val latestPrebuildStableWindowExtras by rememberUpdatedState(prebuildStableWindowExtras)
     val latestCachedImage by rememberUpdatedState(cachedImage)
     val latestLoadImage by rememberUpdatedState(loadImage)
     val latestWindowProvider by rememberUpdatedState(windowProvider)
@@ -3163,7 +3169,7 @@ private fun ScrollPageStack(
     }
 
     /**
-     * 稳定大窗口按页号每 3 页分桶：同一桶内渲染同一组 8 页，只有跨到下一桶才换窗。
+     * 稳定大窗口按页号每 4 页分桶：同一桶内渲染同一组 8 页，只有跨到下一桶才换窗。
      * 章首/章尾或占位页导致 8 页不齐时回退到原来的四页窗口。
      */
     val latestStableWindowPageExtras by rememberUpdatedState(stableWindowPageExtras)
@@ -3174,7 +3180,7 @@ private fun ScrollPageStack(
         val current = stableScrollPage(windowCurrent)
         val windowPages = listOfNotNull(window.previous, window.current, window.next, window.nextPlus)
             .map { stableScrollPage(it) }
-        val bucketStart = current.id.pageIndex - (current.id.pageIndex % 3)
+        val bucketStart = current.id.pageIndex - (current.id.pageIndex % 4)
         val layoutRevision = current.layoutRevision
         val cache = renderWindowCache
         if (cache.chapterIndex == current.id.chapterIndex &&
@@ -3265,6 +3271,8 @@ private fun ScrollPageStack(
         snapshotFlow { latestWindowProvider() }
             .distinctUntilChanged()
             .collectLatest { pageWindow ->
+                val current = pageWindow.current
+                val next = pageWindow.next
                 val prewarmPageList = pageWindow.current?.id?.let { id ->
                     latestPrewarmPages(id)
                 } ?: emptyList()
@@ -3317,6 +3325,14 @@ private fun ScrollPageStack(
                 }
             }
         }
+                if (current != null && next != null &&
+                    current.id.pageIndex % 4 == 3 &&
+                    next.id.chapterIndex == current.id.chapterIndex &&
+                    !next.isPlaceholder
+                ) {
+                    // 当前桶最后一页时提前构建下一桶四页装饰；换桶帧只取缓存。
+                    latestPrebuildStableWindowExtras(next.id)
+                }
             }
     }
     val latestSelectionProviderState = rememberUpdatedState(selectionProvider)
