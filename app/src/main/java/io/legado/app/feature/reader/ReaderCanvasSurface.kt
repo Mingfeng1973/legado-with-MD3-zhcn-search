@@ -85,6 +85,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ScrollAxisRange
@@ -101,6 +102,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -188,6 +190,11 @@ import io.legado.app.feature.reader.nativebody.ReaderNativeBodyBridge
 import io.legado.app.feature.reader.nativebody.ReaderNativeBodyPalette
 import io.legado.app.feature.reader.nativebody.ReaderNativeBodyView
 import io.legado.app.feature.reader.nativebody.ReaderNativeScrollOffsetDelegate
+import io.legado.app.feature.reader.nativebody.ReaderNativeBodyGestureHandler
+import io.legado.app.feature.reader.nativebody.ReaderNativeGestureRuntime
+import io.legado.app.feature.reader.nativebody.ReaderRawPointerChange
+import io.legado.app.feature.reader.nativebody.ReaderRawTouchTracker
+import io.legado.app.feature.reader.nativebody.ReaderTouchEvent
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -195,6 +202,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -357,6 +365,7 @@ fun ReaderCanvasSurface(
         backgroundImage?.isolatedCopy()
     }
     val animationScope = rememberCoroutineScope()
+    val gestureViewConfiguration = LocalViewConfiguration.current
     val flingContext = LocalContext.current
     val iosCurl = remember { IosCurlTurn() }
     var googleCurlReady by remember { mutableStateOf(false) }
@@ -1585,6 +1594,1051 @@ fun ReaderCanvasSurface(
     val nextPageDescription = stringResource(io.legado.app.R.string.next_page)
     val menuDescription = stringResource(io.legado.app.R.string.menu)
     val accessibilityPage = ReaderAccessibilityPolicy.snapshot(pages)
+    val nativeReaderGestureRuntime = remember { ReaderNativeGestureRuntime() }
+
+    suspend fun runReaderNativeGesture(
+        down: ReaderRawPointerChange,
+        events: Channel<ReaderTouchEvent>,
+        touchTracker: ReaderRawTouchTracker,
+        gestureWidth: Int,
+        gestureHeight: Int,
+    ) {
+        val pageTouchSlop = ReaderGestureSettingsPolicy.touchSlopPx(
+            gestureViewConfiguration.touchSlop,
+            configuredTouchSlopPx,
+        )
+        val selectionDragSlop = ReaderGestureSettingsPolicy.selectionDragSlopPx(
+            gestureViewConfiguration.touchSlop,
+        )
+        val density = curlDensity
+        try {
+                readerTouchActive = true
+                latestReaderInteraction()
+                // 章节滑入/章边界回弹被新手势打断时，直接落定到目标偏移，避免停在半截。
+                if (chapterSnapActive) {
+                    scrollOffset = chapterSnapTargetOffset
+                    chapterSnapActive = false
+                }
+                if (chapterResistReturnActive) {
+                    scrollOffset = chapterResistReturnTargetOffset
+                    chapterResistReturnActive = false
+                }
+                pageMotionJob?.cancel()
+                curlRevealJob?.cancel()
+                curlRevealProgress = 1f
+                // 翻页收尾被打断时在此同步提交；宿主当帧返回新窗口，但组合要等下一帧，
+                // 手势必须改用返回的窗口命中，否则长按会选中已不在屏幕上的旧页。
+                val turnOriginId = pendingTurnOrigin
+                val turnedWindow = completePendingTurn()
+                // 已提交但尚未组合的新页，继续保留上一帧；此时归零会把旧页闪回原位。
+                val turnedId = turnedWindow?.current?.id
+                if (turnedId != null) {
+                    committedTurnPageId = turnedId
+                    committedTurnOriginId = turnOriginId
+                }
+                if (committedTurnPageId == null) {
+                    displayOffset = 0f
+                    applyTransition(ReaderPageTransition())
+                }
+                if (transitionMode == ReaderTransitionMode.IOS_CURL) {
+                    iosCurl.reset()
+                    iosCurl.down(gestureWidth, gestureHeight, density, down.position.x, down.position.y,
+                        down.uptimeMillis, canTurn(ReaderTurnDirection.PREVIOUS, currentPageWindow()),
+                        canTurn(ReaderTurnDirection.NEXT, currentPageWindow()), pageTouchSlop)
+                }
+                bookmarkReturnJob?.cancel()
+                bookmarkOffset = 0f
+                bookmarkArmed = false
+                bookmarkWillRemove = latestHasBookmark()
+                val bookmarkEnabled = latestSwipeToBookmarkEnabled && textSelection == null
+                curlTouchY = down.position.y
+                val velocityTracker =
+                    VelocityTracker().also { it.addPosition(down.uptimeMillis, down.position) }
+                var total = Offset.Zero
+                var lastHorizontalDelta = 0f
+                var horizontalTurn = false
+                var horizontalDrag: ReaderHorizontalDrag? = null
+                var horizontalCapturedY = down.position.y
+                var bookmarkDrag = false
+                var bookmarkReleased = false
+                var scrollDrag = false
+                var scrollHitBoundary: ReaderTurnDirection? = null
+                // 章末/章首阻力：当前越过章节边界的原始拖动量与方向。
+                var scrollChapterResistDirection: ReaderTurnDirection? = null
+                var scrollChapterResistRawPx = 0f
+                var scrollChapterResistBoundaryPx = 0f
+                fun chapterBoundaryVisual(rawPx: Float): Float =
+                    ReaderChapterBoundaryPolicy.visualOverscrollPx(rawPx, density)
+                var movedPastSlop = false
+                var longPressed = false
+                var selectionDragState = ReaderSelectionDragState()
+                var grabbingStart = false
+                var grabbingEnd = false
+                var grabbedEndpoint: ReaderSelectionEndpoint? = null
+                var handleGrabOffset = Offset.Zero
+                var handleHasMoved = false
+                var suppressTap = false
+                // Screen-edge vertical swipe: only enter after it clears the vertical slop so
+                // simple edge taps still use the configured tap zones and long-press selection.
+                var edgeBrightnessActive = false
+                var edgeBrightnessStartValue = 0
+                var edgeBrightnessValue = 0
+                var edgeBrightnessCancelled = false
+                val edgeBrightnessCandidate = latestEdgeBrightnessEnabled &&
+                    textSelection == null &&
+                    !grabbingStart && !grabbingEnd &&
+                    ReaderEdgeBrightness.isOnEdge(
+                        down.position.x, gestureWidth.toFloat(), edgeBrightnessWidthPx,
+                    )
+                // Hold the edge press until it either clears the vertical slop or turns into
+                // a horizontal page turn. This prevents an early scroll delta from scrolling
+                // the page before the brightness gesture is recognized.
+                var edgeBrightnessPending = edgeBrightnessCandidate
+                var pointerPosition = down.position
+                val downWindow = turnedWindow ?: currentPageWindow()
+                val downSelectionLayout = pageViewportLayout(downWindow)
+                val downPlacement = downSelectionLayout.pageAt(down.position.x, down.position.y)
+                val downPage = downPlacement?.page ?: downWindow.current
+                val downPageY = downPlacement?.localY(down.position.y) ?: down.position.y
+                textSelection?.let { selection ->
+                    val (start, end) = selectionHandleBounds(selection, downWindow)
+                    // 命中点必须是实际绘制出来的圆心，不能仍以文字行底为中心。保留较大的
+                    // 28dp 热区，让圆下方的正文也能作为把手的触控区域，但坐标仍以圆心换算。
+                    val handleHitRadius = 28f * density
+                    val startCenter = start?.let {
+                        Offset(
+                            it.left,
+                            it.bottom + selectionHandleRadiusPx,
+                        )
+                    }
+                    val endCenter = end?.let {
+                        Offset(
+                            it.right,
+                            it.bottom + selectionHandleRadiusPx,
+                        )
+                    }
+
+                    fun handleDistance(x: Float, top: Float, center: Offset): Float {
+                        // 竖线与圆视作同一个胶囊形手柄：求手指到“竖线顶端—圆心”
+                        // 中轴线的最短距离，再用统一热区判断。
+                        val nearestY = down.position.y.coerceIn(top, center.y)
+                        return Offset(x, nearestY).minus(down.position).getDistance()
+                    }
+
+                    val startDistance = if (start != null && startCenter != null) {
+                        handleDistance(start.left, start.top, startCenter)
+                    } else {
+                        Float.POSITIVE_INFINITY
+                    }
+                    val endDistance = if (end != null && endCenter != null) {
+                        handleDistance(end.right, end.top, endCenter)
+                    } else {
+                        Float.POSITIVE_INFINITY
+                    }
+                    when {
+                        startDistance <= endDistance && startDistance <= handleHitRadius -> {
+                            grabbingStart = true
+                            grabbedEndpoint = selection.visualStartEndpoint()
+                            handleGrabOffset = down.position - checkNotNull(startCenter)
+                        }
+
+                        endDistance <= handleHitRadius -> {
+                            grabbingEnd = true
+                            grabbedEndpoint = selection.visualEndEndpoint()
+                            handleGrabOffset = down.position - checkNotNull(endCenter)
+                        }
+                    }
+                    selectionDragEndpoint = grabbedEndpoint
+                    selectionDragHandleCenter = null
+                    if (grabbingStart || grabbingEnd) {
+                        selectionFingerPosition = down.position
+                    }
+                    if (!grabbingStart && !grabbingEnd) {
+                        textSelection = null
+                        selectionMagnifierSource = null
+                        selectionDragEndpoint = null
+                        dismissSelectionMenu()
+                        suppressTap = true
+                    } else dismissSelectionMenu()
+                }
+                val longPressJob = animationScope.launch {
+                    // 旧 `ReadView.longPressTimeout = 600L`（不是平台 longPressTimeout）。
+                    delay(LONG_PRESS_TIMEOUT_MILLIS)
+                    if (movedPastSlop || grabbingStart || grabbingEnd) return@launch
+                    // 旧版长按一旦成立就吞掉这次抬手（`ReadView`: `if (!longPressed && !pressOnTextSelected) onSingleTapUp()`）：
+                    // 即使没命中文字/元素，也不该再执行点击分区动作（否则长按空白处会翻页）。
+                    longPressed = true
+                    val page = downPage ?: return@launch
+                    val element = page.elementAt(down.position.x, downPageY)
+                    if (element != null && onElementLongPress(
+                            element,
+                            down.position.x,
+                            down.position.y
+                        )
+                    ) {
+                        return@launch
+                    }
+                    if (!latestSelectionEnabled || latestAutoPageActive) return@launch
+                    ReaderSelectionPolicy.startWord(page, down.position.x, downPageY)?.let {
+                        textSelection = it
+                        selectionFingerPosition = down.position
+                        selectionMagnifierSource = selectionCursorCenter(
+                            it,
+                            ReaderSelectionEndpoint.FOCUS,
+                        )
+                        if (latestSelectionHapticsEnabled) {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    }
+                }
+                var released = false
+                try {
+                    while (true) {
+                        val touch = events.receive()
+                        if (touch.action == MotionEvent.ACTION_CANCEL) break
+                        val event = touchTracker.toPointerEvent(touch)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        if (transitionMode == ReaderTransitionMode.IOS_CURL) {
+                            event.changes.filter { it.id != down.id && it.pressed && !it.previousPressed }
+                                .forEach { iosCurl.event(CurlTouchKind.Down, it.position.x,
+                                    it.position.y, it.uptimeMillis, pointer = 1) }
+                            iosCurl.event(if (change.pressed) CurlTouchKind.Move else CurlTouchKind.Up,
+                                change.position.x, change.position.y, change.uptimeMillis)
+                        }
+                        pointerPosition = change.position
+                        if (textSelection != null) selectionFingerPosition = change.position
+                        if (!change.pressed) {
+                            released = true; break
+                        }
+                        val moveDelta = change.positionChange()
+                        total += moveDelta
+                        // At most one processed gesture at a time. A second finger cancels the
+                        // brightness swipe instead of letting it leak into pinch/page gestures.
+                        if (edgeBrightnessActive && event.changes.size > 1) {
+                            edgeBrightnessActive = false
+                            edgeBrightnessCancelled = true
+                            latestBrightnessCancel(edgeBrightnessStartValue)
+                            edgeBrightnessHud.value = null
+                        }
+                        if (!edgeBrightnessActive && edgeBrightnessCancelled) {
+                            if (!change.pressed) released = true
+                            change.consume()
+                            continue
+                        }
+                        if (edgeBrightnessCandidate && !edgeBrightnessActive &&
+                            !longPressed && !grabbingStart && !grabbingEnd &&
+                            event.changes.size == 1 && !movedPastSlop &&
+                            ReaderEdgeBrightness.isVerticalSwipe(
+                                total.x, total.y, edgeBrightnessSlopPx,
+                            )
+                        ) {
+                            edgeBrightnessActive = true
+                            edgeBrightnessPending = false
+                            edgeBrightnessStartValue = latestBrightnessStart()
+                                .coerceIn(ReaderEdgeBrightness.MIN_BRIGHTNESS, ReaderEdgeBrightness.MAX_BRIGHTNESS)
+                            edgeBrightnessValue = edgeBrightnessStartValue
+                            longPressJob.cancel()
+                            movedPastSlop = true
+                            suppressTap = true
+                            pageMotionJob?.cancel()
+                            scrollMotionActive = false
+                            displayOffset = 0f
+                            applyTransition(ReaderPageTransition())
+                            latestBrightnessPreview(edgeBrightnessValue)
+                            edgeBrightnessHud.value = edgeBrightnessValue
+                        }
+                        if (edgeBrightnessActive) {
+                            edgeBrightnessValue = ReaderEdgeBrightness.valueForDrag(
+                                edgeBrightnessStartValue,
+                                down.position.y,
+                                change.position.y,
+                                gestureHeight.toFloat(),
+                            )
+                            latestBrightnessPreview(edgeBrightnessValue)
+                            edgeBrightnessHud.value = edgeBrightnessValue
+                            // Consume so page turning, scrolling, selection or a menu tap cannot
+                            // also act on the same touch.
+                            change.consume()
+                            if (!change.pressed) released = true
+                            continue
+                        }
+                        if (edgeBrightnessPending && !longPressed && !grabbingStart && !grabbingEnd &&
+                            event.changes.size == 1
+                        ) {
+                            if (abs(total.x) > abs(total.y) && abs(total.x) >= edgeBrightnessSlopPx) {
+                                // Clearly horizontal: yield to the normal page-turn path.
+                                edgeBrightnessPending = false
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            } else {
+                                // Stay undecided until the vertical brightness threshold is met,
+                                // so no scroll/page motion sneaks in before recognition.
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                if (!change.pressed) released = true
+                                continue
+                            }
+                        }
+                        // Match HorizontalPageDelegate's final non-zero movement direction.
+                        if (moveDelta.x != 0f) {
+                            lastHorizontalDelta = moveDelta.x
+                        }
+                        curlTouchY = change.position.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        if (total.getDistance() >= pageTouchSlop) {
+                            movedPastSlop = true
+                            if (!longPressed && !grabbingStart && !grabbingEnd) longPressJob.cancel()
+                        }
+                        if (longPressed || grabbingStart || grabbingEnd) {
+                            val selection = textSelection
+                            val movingEndpoint = grabbedEndpoint ?: ReaderSelectionEndpoint.FOCUS
+                            // 长按刚成立时的手抖不该破坏整词选区：越过拖选阈值前保持初始
+                            // selection，只更新放大镜位置。把手拖动不受阈值限制（见
+                            // ReaderSelectionDragState.handleGrabbed）。
+                            selectionDragState = selectionDragState.update(
+                                longPressed = longPressed,
+                                handleGrabbed = grabbingStart || grabbingEnd,
+                                distancePx = total.getDistance(),
+                                dragSlopPx = selectionDragSlop,
+                            )
+                            if (!selectionDragState.started) {
+                                selectionMagnifierSource = selection?.let {
+                                    selectionCursorCenter(it, movingEndpoint)
+                                }
+                                change.consume()
+                                continue
+                            }
+                            // PointerInput 会先派发一个与 DOWN 位置相同的事件。把手尚未移动时
+                            // 不能再用行底去 hit-test，否则该边界可能直接吸附到下一行。
+                            if (grabbedEndpoint != null && !handleHasMoved) {
+                                handleHasMoved = change.position != down.position
+                                if (!handleHasMoved) {
+                                    selectionMagnifierSource = selection?.let {
+                                        selectionCursorCenter(it, movingEndpoint)
+                                    }
+                                    change.consume()
+                                    continue
+                                }
+                            }
+                            if (grabbedEndpoint != null) {
+                                // 固定 DOWN 时手指相对圆心的二维偏移。跨字符、跨行后都不能
+                                // 用新的文字 bounds 重算，否则手指会从圆上滑到竖线上。
+                                selectionDragHandleCenter = change.position - handleGrabOffset
+                            }
+                            val draggedHandleCenter = selectionDragHandleCenter
+                            val cursorViewportX = draggedHandleCenter?.x ?: change.position.x
+                            val cursorViewportY = draggedHandleCenter?.let {
+                                it.y - selectionHandleRadiusPx
+                            } ?: change.position.y
+                            val placement = pageViewportLayout()
+                                .pageAt(cursorViewportX, cursorViewportY)
+                            if (placement != null && selection != null) {
+                                val page = placement.page
+                                val pageY = placement.localY(cursorViewportY)
+                                val hit =
+                                    ReaderSelectionPolicy.start(page, cursorViewportX, pageY)
+                                        ?: if (grabbedEndpoint != null) {
+                                            ReaderSelectionPolicy.snapToText(
+                                                page,
+                                                cursorViewportX,
+                                                pageY
+                                            )?.let {
+                                                ReaderSelection(
+                                                    page.id.chapterIndex,
+                                                    it.chapterPosition,
+                                                    it.chapterPosition,
+                                                    it.emphasized
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        }
+                                // 滚动模式堆叠的下邻页属于下一章，允许选区跨过去（旧 View 的
+                                // 选区分词同样覆盖 relativePage 0..2）；分页模式保持单章。
+                                val canCrossChapter =
+                                    transitionMode == ReaderTransitionMode.SCROLL
+                                if (hit != null && (canCrossChapter ||
+                                            hit.chapterIndex == selection.chapterIndex)
+                                ) {
+                                    val updatedSelection = when {
+                                        grabbedEndpoint != null -> selection.moveEndpoint(
+                                            grabbedEndpoint,
+                                            hit.anchor,
+                                            hit.anchorIsTitle,
+                                            chapter = hit.chapterIndex,
+                                        )
+
+                                        else -> ReaderSelectionPolicy.extend(
+                                            selection,
+                                            page,
+                                            cursorViewportX,
+                                            pageY,
+                                            allowChapterCrossing = canCrossChapter,
+                                        )
+                                    }
+                                    if (updatedSelection != selection) {
+                                        textSelection = updatedSelection
+                                        if (latestSelectionHapticsEnabled) {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                    selectionMagnifierSource = selectionCursorCenter(
+                                        updatedSelection,
+                                        movingEndpoint,
+                                        draggedHandleCenter = draggedHandleCenter,
+                                    )
+                                } else {
+                                    selectionMagnifierSource = selectionCursorCenter(
+                                        selection,
+                                        movingEndpoint,
+                                        draggedHandleCenter = draggedHandleCenter,
+                                    )
+                                }
+                                change.consume()
+                            }
+                            continue
+                        }
+                        if (!horizontalTurn && !bookmarkDrag && !scrollDrag && total.getDistance() >= pageTouchSlop) {
+                            val pull = pullBookmark(
+                                total,
+                                gestureHeight.toFloat(),
+                                density,
+                                transitionMode,
+                                bookmarkEnabled
+                            )
+                            if (!bookmarkReleased) {
+                                val claim = PullBookmarkGesture.claim(bookmarkReleased, pull)
+                                bookmarkDrag = claim.isDragging
+                                // Match the View reader: once the first post-slop sample is not a
+                                // pull candidate, this gesture belongs to page turning/scrolling and
+                                // must not be reclaimed by a later diagonal direction change.
+                                bookmarkReleased = claim.isReleased
+                            }
+                            // 滚动模式斜滑：只看 Y 分量是否过 touchSlop，不跟 X 比大小。
+                            // 要求 Y 主导会让 |dx| >= |dy| 的斜滑无人认领（SCROLL 无横向翻页），
+                            // 页面滑不动；认领后只用 moveDelta.y 滚，见下面的 scrollDrag 分支。
+                            scrollDrag = transitionMode == ReaderTransitionMode.SCROLL &&
+                                    ReaderMainAxisPolicy.isVerticalScroll(total.y, pageTouchSlop)
+                            scrollDragActive = scrollDrag
+                            horizontalTurn = !bookmarkDrag && !scrollDrag &&
+                                    (if (transitionMode == ReaderTransitionMode.IOS_CURL)
+                                        iosCurl.recognizedDirection != null
+                                    else ReaderMainAxisPolicy.canStartPageTurn(total.x, transitionMode))
+                            if (horizontalTurn) {
+                                horizontalDrag = if (transitionMode == ReaderTransitionMode.IOS_CURL)
+                                    iosCurl.recognizedDirection?.let { ReaderHorizontalDrag(total.x, it) }
+                                else ReaderHorizontalDrag.capture(total.x)
+                                horizontalCapturedY = change.position.y
+                                if (transitionMode == ReaderTransitionMode.SIMULATION) startCurlRevealSnap()
+                            }
+                        }
+                        if (bookmarkDrag) {
+                            val pull = pullBookmark(
+                                total,
+                                gestureHeight.toFloat(),
+                                density,
+                                transitionMode,
+                                bookmarkEnabled
+                            )
+                            bookmarkOffset = pull.pageOffsetPx
+                            bookmarkArmed = pull.isArmed
+                            if (pull.isCandidate) {
+                                change.consume()
+                            } else {
+                                // Once handed to page turning, this gesture must never reclaim the pull.
+                                bookmarkDrag = false
+                                bookmarkReleased = true
+                                // The legacy reader restores curPage before forwarding MOVE to its
+                                // page delegate. Leaving this translation in place makes cover/slide
+                                // turns travel diagonally and can persist until the next DOWN.
+                                bookmarkArmed = false
+                                bookmarkOffset = 0f
+                                horizontalTurn =
+                                    (if (transitionMode == ReaderTransitionMode.IOS_CURL)
+                                        iosCurl.recognizedDirection != null
+                                    else ReaderMainAxisPolicy.canStartPageTurn(total.x, transitionMode))
+                                if (horizontalTurn) {
+                                    horizontalDrag = if (transitionMode == ReaderTransitionMode.IOS_CURL)
+                                        iosCurl.recognizedDirection?.let { ReaderHorizontalDrag(total.x, it) }
+                                    else ReaderHorizontalDrag.capture(total.x)
+                                    horizontalCapturedY = change.position.y
+                                    if (transitionMode == ReaderTransitionMode.SIMULATION) startCurlRevealSnap()
+                                }
+                            }
+                        }
+                        if (horizontalTurn && transitionMode != ReaderTransitionMode.SCROLL) {
+                            applyTransition(
+                                horizontalDrag?.transition(
+                                    total.x, gestureWidth.toFloat(),
+                                    ReaderPageNavigator.canTurnPrevious(
+                                        latestPages,
+                                        latestHasPreviousChapter(),
+                                    ),
+                                    ReaderPageNavigator.canTurnNext(
+                                        latestPages,
+                                        latestHasNextChapter(),
+                                    ),
+                                ) ?: ReaderPageTransition(pageExtentPx = gestureWidth.toFloat())
+                            )
+                            transition.direction?.takeIf { transitionMode == ReaderTransitionMode.SIMULATION }
+                                ?.let {
+                                    curlTouchX = ReaderCurlTouchPolicy.dragX(
+                                        it,
+                                        change.position.x,
+                                        gestureWidth.toFloat(),
+                                    )
+                                    curlCornerY = ReaderCurlTouchPolicy.cornerY(
+                                        it, horizontalCapturedY, gestureHeight.toFloat(),
+                                    )
+                                    curlTouchY = ReaderCurlTouchPolicy.dragY(
+                                        it,
+                                        horizontalCapturedY,
+                                        change.position.y,
+                                        gestureHeight.toFloat(),
+                                    )
+                                }
+                            displayOffset = transition.offsetPx
+                            if (transitionMode == ReaderTransitionMode.IOS_CURL && transition.dragging) {
+                                if (iosCurl.config == null) {
+                                    iosCurl.begin(requireNotNull(transition.direction), gestureWidth, gestureHeight,
+                                        density, animationScope, automatic = false, speed = latestPageTurnSpeed)
+                                }
+                                iosCurl.drag()
+                            }
+                            change.consume()
+                        } else if (scrollDrag) {
+                            if (chapterSnapActive) {
+                                change.consume()
+                            } else if (!latestFlingNoChapterCross || longScrollKernelActive()) {
+                                // 关闭章末阻力：恢复 v11 连续滚动，跨章直接由滚动策略折算。
+                                scrollChapterResistDirection = null
+                                scrollChapterResistRawPx = 0f
+                                scrollChapterResistBoundaryPx = 0f
+                                val window = currentPageWindow()
+                                val page = window.current
+                                if (page != null) {
+                                    val result = ReaderScrollPolicy.apply(
+                                        scrollOffset,
+                                        moveDelta.y,
+                                        window.previous?.scrollExtentPx ?: 0f,
+                                        page.scrollExtentPx,
+                                        page.scrollViewportExtentPx(),
+                                        ReaderPageNavigator.canTurnPrevious(
+                                            window,
+                                            latestHasPreviousChapter(),
+                                        ),
+                                        ReaderPageNavigator.canTurnNext(window, latestHasNextChapter())
+                                    )
+                                    applyScrollResult(result, window)
+                                    if (result.hitBoundary) {
+                                        scrollHitBoundary = if (moveDelta.y > 0f) {
+                                            ReaderTurnDirection.PREVIOUS
+                                        } else {
+                                            ReaderTurnDirection.NEXT
+                                        }
+                                    }
+                                    change.consume()
+                                }
+                            } else {
+                                var delta = moveDelta.y
+                                var guard = 0
+                                while (delta != 0f && guard < 2) {
+                                    guard++
+                                    val window = currentPageWindow()
+                                    val page = window.current
+                                    if (page == null) break
+                                    val viewport = page.scrollViewportExtentPx()
+                                    val boundaryOffset = minOf(0f, viewport - page.scrollExtentPx)
+                                    val atChapterEnd = window.next?.id?.chapterIndex != page.id.chapterIndex
+                                    val atChapterStart = window.previous?.id?.chapterIndex != page.id.chapterIndex
+                                    val hasNextChapter = latestHasNextChapter()
+                                    val hasPreviousChapter = latestHasPreviousChapter()
+
+                                    val resistDirection = scrollChapterResistDirection
+                                    if (resistDirection != null) {
+                                        val boundary = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                            scrollChapterResistBoundaryPx
+                                        } else {
+                                            0f
+                                        }
+                                        val signed = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                            -delta
+                                        } else {
+                                            delta
+                                        }
+                                        val raw = scrollChapterResistRawPx + signed
+                                        if (raw > 0f) {
+                                            val visual = chapterBoundaryVisual(raw)
+                                            scrollOffset = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                                boundary - visual
+                                            } else {
+                                                boundary + visual
+                                            }
+                                            scrollChapterResistRawPx = raw
+                                            scrollHitBoundary = resistDirection
+                                            delta = 0f
+                                            break
+                                        } else {
+                                            val leftover = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                                -raw
+                                            } else {
+                                                raw
+                                            }
+                                            scrollChapterResistDirection = null
+                                            scrollChapterResistRawPx = 0f
+                                            scrollChapterResistBoundaryPx = 0f
+                                            scrollOffset = boundary
+                                            delta = leftover
+                                            continue
+                                        }
+                                    }
+
+                                    val chapterEndBoundaryOffset = if (latestFlingNoChapterCross && hasNextChapter) {
+                                        readerChapterEndBoundaryOffset(window, page, viewport)
+                                    } else Float.NaN
+                                    val proposed = scrollOffset + delta
+                                    if (latestFlingNoChapterCross && hasPreviousChapter &&
+                                        atChapterStart && delta > 0f && proposed > 0f
+                                    ) {
+                                        scrollChapterResistDirection = ReaderTurnDirection.PREVIOUS
+                                        scrollChapterResistRawPx = proposed
+                                        scrollChapterResistBoundaryPx = 0f
+                                        scrollOffset = chapterBoundaryVisual(proposed)
+                                        scrollHitBoundary = ReaderTurnDirection.PREVIOUS
+                                        delta = 0f
+                                        break
+                                    }
+                                    if (!chapterEndBoundaryOffset.isNaN() && delta < 0f &&
+                                        proposed < chapterEndBoundaryOffset
+                                    ) {
+                                        val raw = chapterEndBoundaryOffset - proposed
+                                        scrollChapterResistDirection = ReaderTurnDirection.NEXT
+                                        scrollChapterResistRawPx = raw
+                                        scrollChapterResistBoundaryPx = chapterEndBoundaryOffset
+                                        scrollOffset = chapterEndBoundaryOffset -
+                                                chapterBoundaryVisual(raw)
+                                        scrollHitBoundary = ReaderTurnDirection.NEXT
+                                        delta = 0f
+                                        break
+                                    }
+
+                                    val canTurnPrevious = if (atChapterStart) {
+                                        false
+                                    } else {
+                                        ReaderPageNavigator.canTurnPrevious(window, hasPreviousChapter)
+                                    }
+                                    val canTurnNext = if (atChapterEnd) {
+                                        false
+                                    } else {
+                                        ReaderPageNavigator.canTurnNext(window, hasNextChapter)
+                                    }
+                                    val result = ReaderScrollPolicy.apply(
+                                        scrollOffset,
+                                        delta,
+                                        window.previous?.scrollExtentPx ?: 0f,
+                                        page.scrollExtentPx,
+                                        viewport,
+                                        canTurnPrevious,
+                                        canTurnNext,
+                                    )
+                                    if (result.hitBoundary) {
+                                        val direction = if (delta > 0f) {
+                                            ReaderTurnDirection.PREVIOUS
+                                        } else {
+                                            ReaderTurnDirection.NEXT
+                                        }
+                                        val neighbor = if (direction == ReaderTurnDirection.NEXT) {
+                                            hasNextChapter
+                                        } else {
+                                            hasPreviousChapter
+                                        }
+                                        val atBoundary = if (direction == ReaderTurnDirection.NEXT) {
+                                            atChapterEnd
+                                        } else {
+                                            atChapterStart
+                                        }
+                                        if (neighbor && atBoundary) {
+                                            val boundary = if (direction == ReaderTurnDirection.NEXT) {
+                                                if (!chapterEndBoundaryOffset.isNaN()) {
+                                                    chapterEndBoundaryOffset
+                                                } else {
+                                                    boundaryOffset
+                                                }
+                                            } else {
+                                                0f
+                                            }
+                                            val currentOver = if (direction == ReaderTurnDirection.NEXT) {
+                                                boundary - scrollOffset
+                                            } else {
+                                                scrollOffset - boundary
+                                            }
+                                            val proposedOver = if (direction == ReaderTurnDirection.NEXT) {
+                                                boundary - proposed
+                                            } else {
+                                                proposed - boundary
+                                            }
+                                            val currentRaw =
+                                                ReaderChapterBoundaryPolicy
+                                                    .rawDragPxForOverscroll(currentOver)
+                                            val addedRaw = if (currentOver > 0f) {
+                                                if (direction == ReaderTurnDirection.NEXT) {
+                                                    -delta
+                                                } else {
+                                                    delta
+                                                }
+                                            } else {
+                                                proposedOver.coerceAtLeast(0f)
+                                            }
+                                            val raw = currentRaw + addedRaw
+                                            if (raw > 0f) {
+                                                val visual = chapterBoundaryVisual(raw)
+                                                scrollOffset = if (direction == ReaderTurnDirection.NEXT) {
+                                                    boundary - visual
+                                                } else {
+                                                    boundary + visual
+                                                }
+                                                scrollChapterResistDirection = direction
+                                                scrollChapterResistRawPx = raw
+                                                scrollChapterResistBoundaryPx = boundary
+                                                scrollHitBoundary = direction
+                                            } else {
+                                                applyScrollResult(result, window)
+                                            }
+                                        } else {
+                                            applyScrollResult(result, window)
+                                            scrollHitBoundary = direction
+                                        }
+                                    } else {
+                                        applyScrollResult(result, window)
+                                    }
+                                    delta = 0f
+                                }
+                                change.consume()
+                            }
+                        }
+                    }
+                } finally {
+                    longPressJob.cancel()
+                    selectionDragHandleCenter = null
+                    selectionDragEndpoint = null
+                    if (!released) {
+                        bookmarkArmed = false
+                        bookmarkOffset = 0f
+                        // A competing gesture or pointer cancellation does not deliver UP.
+                        // Do not discard an in-progress horizontal curl here: it has the same
+                        // visual contract as a released-but-uncommitted turn and must return
+                        // through the curl's natural cancel path (previous-page curls go left).
+                        if (horizontalTurn && transition.dragging) {
+                            settlePageTurn(ReaderTransitionDecision(0f, commit = false))
+                        } else {
+                            displayOffset = 0f
+                            applyTransition(ReaderPageTransition())
+                        }
+                    }
+                }
+                if (edgeBrightnessActive) {
+                    if (released && !edgeBrightnessCancelled) {
+                        latestBrightnessCommit(edgeBrightnessValue)
+                    } else if (!edgeBrightnessCancelled) {
+                        latestBrightnessCancel(edgeBrightnessStartValue)
+                    }
+                    edgeBrightnessHud.value = edgeBrightnessValue
+                    return
+                }
+                if (edgeBrightnessCancelled) {
+                    edgeBrightnessHud.value = null
+                    return
+                }
+                if (released) latestReaderInteraction()
+                if (longPressed || grabbingStart || grabbingEnd) {
+                    val selection = textSelection
+                    selectionMagnifierSource = null
+                    if (released && selection != null) {
+                        val window = latestPages
+                        showSelectionMenu(selection, window)
+                    }
+                    return
+                }
+                if (bookmarkDrag) {
+                    val releasePull = pullBookmark(
+                        pointerPosition - down.position,
+                        gestureHeight.toFloat(),
+                        density,
+                        transitionMode,
+                        bookmarkEnabled,
+                    )
+                    if (released && releasePull.isCandidate) {
+                        bookmarkOffset = releasePull.pageOffsetPx
+                    }
+                    if (released && PullBookmarkGesture.shouldToggleOnRelease(
+                            bookmarkDrag,
+                            releasePull
+                        )
+                    ) {
+                        latestToggleBookmark()
+                    }
+                    bookmarkArmed = false
+                    bookmarkReturnJob = animationScope.launch {
+                        Animatable(bookmarkOffset).animateTo(
+                            0f, tween(PullBookmarkDefaults.RETURN_DURATION_MILLIS),
+                        ) { bookmarkOffset = value }
+                    }
+                } else if (scrollDrag) {
+                    val resistDirection = scrollChapterResistDirection
+                    if (resistDirection != null) {
+                        val raw = scrollChapterResistRawPx
+                        if (released && ReaderChapterBoundaryPolicy.shouldSwitchOnRelease(
+                                raw,
+                                density,
+                            )
+                        ) {
+                            scrollChapterResistDirection = null
+                            scrollChapterResistRawPx = 0f
+                            scrollChapterResistBoundaryPx = 0f
+                            scrollHitBoundary = resistDirection
+                            startScrollChapterSnap(
+                                resistDirection,
+                                chapterBoundaryVisual(raw),
+                                animate = true,
+                            )
+                        } else {
+                            val target = if (resistDirection == ReaderTurnDirection.NEXT) {
+                                scrollChapterResistBoundaryPx
+                            } else {
+                                0f
+                            }
+                            scrollChapterResistDirection = null
+                            scrollChapterResistRawPx = 0f
+                            scrollChapterResistBoundaryPx = 0f
+                            val start = scrollOffset
+                            chapterResistReturnActive = true
+                            chapterResistReturnTargetOffset = target
+                            pageMotionJob = animationScope.launch {
+                                scrollMotionActive = true
+                                var completed = false
+                                try {
+                                    Animatable(start).animateTo(
+                                        target,
+                                        tween(
+                                            durationMillis =
+                                                ReaderChapterBoundaryPolicy.RETURN_MILLIS,
+                                            easing = FastOutSlowInEasing,
+                                        ),
+                                    ) { scrollOffset = value }
+                                    completed = true
+                                } finally {
+                                    if (!completed && chapterResistReturnActive) {
+                                        scrollOffset = chapterResistReturnTargetOffset
+                                    }
+                                    scrollMotionActive = false
+                                    chapterResistReturnActive = false
+                                }
+                            }
+                        }
+                    } else if (scrollHitBoundary == null && !chapterSnapActive) {
+                        // 触边界已在拖拽期间把偏移钳住，松手不再启动 fling（也不提示，
+                        // 见 [reportScrollBoundary]）。
+                        val rawVelocity = if (released) velocityTracker.calculateVelocity().y else 0f
+                        // 长窗口内核松手时只采用当前原始速度：不套测试倍率，不做最小/最大
+                        // 限幅，也不因为慢滑就把速度清零，避免松手瞬间手感被硬截断。
+                        val velocity = if (longScrollKernelActive()) {
+                            if (rawVelocity.isFinite()) rawVelocity else 0f
+                        } else if (FlingTuning.enabled &&
+                            rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f
+                        ) {
+                            val magnitude = FlingTuning.tunedSpeed(kotlin.math.abs(rawVelocity))
+                            if (rawVelocity < 0f) -magnitude else magnitude
+                        } else rawVelocity
+                        // 松手当前帧立即进入惯性初始化，不再让协程排队到下一帧。
+                        pageMotionJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            scrollMotionActive = true
+                            try {
+                                var boundaryWindow: ReaderPageWindow? = null
+                                var boundaryBlockChapterCross = false
+                                var boundaryOffsetPx = Float.NaN
+                                fun applyFlingDelta(delta: Float): Boolean {
+                                    if (delta == 0f) return false
+                                    val window = currentPageWindow()
+                                    val page = window.current ?: return true
+                                    val blockChapterCross =
+                                        latestFlingNoChapterCross && !longScrollKernelActive()
+                                    val canTurnPrevious = if (blockChapterCross) {
+                                        window.previous?.id?.chapterIndex == page.id.chapterIndex
+                                    } else {
+                                        ReaderPageNavigator.canTurnPrevious(window, latestHasPreviousChapter())
+                                    }
+                                    val canTurnNext = if (blockChapterCross) {
+                                        window.next?.id?.chapterIndex == page.id.chapterIndex
+                                    } else {
+                                        ReaderPageNavigator.canTurnNext(window, latestHasNextChapter())
+                                    }
+                                    val viewport = page.scrollViewportExtentPx()
+                                    if (window !== boundaryWindow ||
+                                        blockChapterCross != boundaryBlockChapterCross
+                                    ) {
+                                        boundaryWindow = window
+                                        boundaryBlockChapterCross = blockChapterCross
+                                        boundaryOffsetPx = if (blockChapterCross &&
+                                            latestHasNextChapter()
+                                        ) {
+                                            readerChapterEndBoundaryOffset(window, page, viewport)
+                                        } else {
+                                            Float.NaN
+                                        }
+                                    }
+                                    if (!boundaryOffsetPx.isNaN() &&
+                                        scrollOffset + delta < boundaryOffsetPx
+                                    ) {
+                                        scrollOffset = boundaryOffsetPx
+                                        return true
+                                    }
+                                    val result = ReaderScrollPolicy.apply(
+                                        scrollOffset,
+                                        delta,
+                                        window.previous?.scrollExtentPx ?: 0f,
+                                        page.scrollExtentPx,
+                                        viewport,
+                                        canTurnPrevious,
+                                        canTurnNext,
+                                    )
+                                    applyScrollResult(result, window)
+                                    return result.hitBoundary
+                                }
+                                if (tuningEnabled && !longScrollKernelActive()) {
+                                    var lastValue = 0f
+                                    Animatable(0f).animateDecay(velocity, latestScrollDecay) {
+                                        val delta = value - lastValue
+                                        lastValue = value
+                                        if (applyFlingDelta(delta)) {
+                                            throw ReaderScrollBoundaryReached()
+                                        }
+                                    }
+                                } else {
+                                    // 与静读天下/原生 ScrollView 同一套惯性：OverScroller 使用
+                                    // ViewConfiguration.getScrollFriction() 的减速度，边界处仍走
+                                    // 我们自己的跨章/跨窗口策略。
+                                    val scroller = OverScroller(flingContext)
+                                    scroller.fling(
+                                        0,
+                                        0,
+                                        0,
+                                        velocity.roundToInt(),
+                                        0,
+                                        0,
+                                        Int.MIN_VALUE,
+                                        Int.MAX_VALUE,
+                                    )
+                                    val finished = CompletableDeferred<Unit>()
+                                    val driver = NativeFlingDriver(
+                                        scroller = scroller,
+                                        onFrame = { delta -> applyFlingDelta(delta) },
+                                        onFinished = { finished.complete(Unit) },
+                                    )
+                                    try {
+                                        driver.start()
+                                        finished.await()
+                                    } finally {
+                                        driver.cancel()
+                                    }
+                                }
+                            } catch (_: ReaderScrollBoundaryReached) {
+                                // Reaching the first/last content boundary ends the fling immediately.
+                                // 旧 View 的 ScrollPageDelegate 同样只是停住，不弹提示。
+                            } finally {
+                                scrollMotionActive = false
+                            }
+                        }
+                    }
+                } else if (horizontalTurn && transition.dragging) {
+                    val fade = transitionMode == ReaderTransitionMode.FADE
+                    if (transitionMode == ReaderTransitionMode.IOS_CURL) {
+                        val direction = requireNotNull(transition.direction)
+                        val (commit, velocity) = iosCurl.release(direction, cancelled = !released)
+                        val target = if (!commit) 0f else if (direction == ReaderTurnDirection.NEXT)
+                            -transition.pageExtentPx else transition.pageExtentPx
+                        settlePageTurn(ReaderTransitionDecision(target, commit), velocity)
+                    } else settlePageTurn(
+                        ReaderPageTransitionPolicy.release(
+                            transition,
+                            velocityPxPerSecond = if (fade) 0f else velocityTracker.calculateVelocity().x,
+                            commitProgress = if (fade) 0.1f else 0.35f,
+                            cancelled = !released,
+                            lastDragDeltaPx = if (fade) null else lastHorizontalDelta,
+                        )
+                    )
+                } else if (released && horizontalTurn) {
+                    transition.direction?.let(latestPageBoundaryReached)
+                } else if (released && !suppressTap && total.getDistance() < pageTouchSlop) {
+                    // 元素命中复用 DOWN 时刻的布局：与长按同一坐标系，且不被
+                    // 松手前可能发生的窗口替换干扰。
+                    val hitPage = downPlacement?.page
+                    val hitElement = hitPage?.elementAt(down.position.x, downPageY)
+                    val elementHandled = if (
+                        hitPage != null && hitElement is ReaderElement.Text &&
+                        hitElement.markingId != null
+                    ) {
+                        val markingElements = hitPage.elements
+                            .filterIsInstance<ReaderElement.Text>()
+                            .filter { it.markingId == hitElement.markingId }
+                            .sortedBy { it.chapterPosition }
+                        val first = markingElements.firstOrNull()
+                        val last = markingElements.lastOrNull()
+                        if (first != null && last != null && onElementClick(hitElement)) {
+                            val markingSelection = ReaderSelection(
+                                chapterIndex = hitPage.id.chapterIndex,
+                                anchor = first.chapterPosition,
+                                focus = last.chapterPosition,
+                                anchorIsTitle = first.emphasized,
+                                focusIsTitle = last.emphasized,
+                            )
+                            textSelection = markingSelection
+                            showSelectionMenu(markingSelection, downWindow)
+                            true
+                        } else false
+                    } else {
+                        hitElement?.let(onElementClick) == true
+                    }
+                    if (elementHandled) {
+                        // Element actions take precedence over reader tap zones.
+                    } else dispatchTapAction(
+                        latestTapActionGrid.actionAt(
+                            down.position.x,
+                            down.position.y,
+                            gestureWidth.toFloat(),
+                            gestureHeight.toFloat(),
+                        )
+                    )
+                }
+        } finally {
+            readerTouchActive = false
+            scrollDragActive = false
+        }
+    }
+
+    val nativeScrollGestureActive = transitionMode == ReaderTransitionMode.SCROLL
+    val nativeReaderGestureHandler: ((MotionEvent, Int, Int) -> Boolean)? =
+        if (nativeScrollGestureActive) {
+            { event, width, height ->
+                nativeReaderGestureRuntime.onTouchEvent(
+                    event = event,
+                    width = width,
+                    height = height,
+                    scope = animationScope,
+                ) { downEvent, events, downWidth, downHeight ->
+                    val touchTracker = ReaderRawTouchTracker(downEvent)
+                    runReaderNativeGesture(
+                        down = touchTracker.down,
+                        events = events,
+                        touchTracker = touchTracker,
+                        gestureWidth = downWidth,
+                        gestureHeight = downHeight,
+                    )
+                }
+            }
+        } else {
+            null
+        }
+
     Box(modifier
         .clearAndSetSemantics {
             accessibilityPage?.let { page ->
@@ -1631,7 +2685,14 @@ fun ReaderCanvasSurface(
         }
         .clipToBounds()
         .background(backgroundColor)
-        .pointerInput(transitionMode, current.widthPx, current.heightPx, configuredTouchSlopPx) {
+        .pointerInput(
+            transitionMode,
+            current.widthPx,
+            current.heightPx,
+            configuredTouchSlopPx,
+            nativeScrollGestureActive,
+        ) {
+            if (nativeScrollGestureActive) return@pointerInput
             val pageTouchSlop = ReaderGestureSettingsPolicy.touchSlopPx(
                 viewConfiguration.touchSlop,
                 configuredTouchSlopPx,
@@ -2716,6 +3777,7 @@ fun ReaderCanvasSurface(
                         }
                     },
                     externalWindowRevision = { longScrollWindow.revision },
+                    nativeGestureHandler = nativeReaderGestureHandler,
                     nativeBodyBridge = nativeBodyBridge,
                 )
                 if (chapterSwapSnapshotVisible) {
@@ -3246,6 +4308,8 @@ private fun ScrollPageStack(
     externalPageList: (() -> List<ReaderPage>)? = null,
     /** 长窗口重新居中的版本号；只用于触发预热，不参与绘制内容相等比较。 */
     externalWindowRevision: () -> Long = { 0L },
+    /** 原生正文手势宿主；null 时保留旧 Compose 手势路径。 */
+    nativeGestureHandler: ((MotionEvent, Int, Int) -> Boolean)? = null,
     nativeBodyBridge: ReaderNativeBodyBridge,
 ) {
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
@@ -3270,6 +4334,7 @@ private fun ScrollPageStack(
     val latestWindowProvider by rememberUpdatedState(windowProvider)
     val latestExternalPageList by rememberUpdatedState(externalPageList)
     val latestExternalWindowRevision by rememberUpdatedState(externalWindowRevision)
+    val latestNativeGestureHandler by rememberUpdatedState(nativeGestureHandler)
     val stablePageCache = remember { mutableMapOf<ReaderPageId, ReaderPage>() }
 
     fun stableScrollPage(source: ReaderPage): ReaderPage {
@@ -3537,8 +4602,17 @@ private fun ScrollPageStack(
             view.setImageProvider { element ->
                 pageImages[element] ?: latestCachedImage(element)
             }
+            val gestureHandler = latestNativeGestureHandler
+            view.setGestureHandler(
+                gestureHandler?.let { callback ->
+                    ReaderNativeBodyGestureHandler { event, width, height ->
+                        callback(event, width, height)
+                    }
+                },
+            )
         },
         onRelease = { view ->
+            view.setGestureHandler(null)
             nativeBodyBridge.detach(view)
         },
     )
