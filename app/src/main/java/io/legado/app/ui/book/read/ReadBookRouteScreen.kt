@@ -1180,6 +1180,7 @@ fun ReadBookRouteScreen(
         ReaderPerfTrace.marker("compose.chrome.end")
         // 仅测试期显示的滑动参数调试浮窗；定稿后关闭 FlingTuning.TEST_PANEL_ENABLED。
         FlingTuningPanel()
+        NativeReadPrototypeEntry()
     }
     ReaderPerfTrace.marker("compose.screen.end")
 }
