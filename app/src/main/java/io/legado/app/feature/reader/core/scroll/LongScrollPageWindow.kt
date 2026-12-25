@@ -83,8 +83,8 @@ internal class LongScrollPageWindow(
     }
 
     private fun isNearWindowEdge(index: Int, delta: Int): Boolean {
-        // 向阅读方向留出两页余量就提前居中，避免快滑时在窗口边界同步重建。
-        return if (delta > 0) index >= pages.size - 2 else index <= 1
+        // 向阅读方向留出约一块（8 页）余量就提前居中，避免快滑/惯性到边界才同步重建。
+        return if (delta > 0) index >= pages.size - 8 else index <= 7
     }
 
     private fun reload(pageId: ReaderPageId): Boolean {
