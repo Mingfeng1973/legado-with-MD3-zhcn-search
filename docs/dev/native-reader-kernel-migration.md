@@ -1,0 +1,111 @@
+# Native reader kernel migration
+
+## Goal and boundary
+
+Keep the current Compose reader UI and all feature entry points. Replace the continuous-scroll
+text body kernel (page window, drawing, touch routing for scroll, fling, chapter-boundary
+resistance, and commit timing) with a native Android View engine. The original paged/curl
+readers, PDF path, menus, sheets, selection menu, search, TOC, read-aloud, bookmarks, AI,
+translation and settings stay as the feature layer.
+
+The final state has one text reading surface. The old Compose scroll body is removed after
+feature parity is verified. Do not ship a partial native UI as the default.
+
+## Current ownership (important)
+
+- `ReadBook` owns chapter inputs and reading position; `ReadBookController` is the only
+  `ReaderRenderCallback` and publishes `ReaderPageWindow` / background state through
+  `ReaderSessionViewModel`.
+- `ReadBookRouteScreen` owns the viewport measurement, rendering choice, menus, overlays,
+  Activity results and lifecycle. The PDF body already uses a separate rendering branch;
+  use the same pattern for the native text body.
+- `ReaderCanvasSurface` currently mixes:
+  - scroll kernel: local/long page windows, scroll offset, fling, resistance, chapter snap,
+    settle-time host commit (`ReaderCanvasSurface.kt` around `304-646`, `916-1192`, `2130-2565`);
+  - rendering: `ScrollPageStack`, `drawScrollPageContent` and the page draw cache
+    (`ScrollPageStack` starts around line 3231);
+  - feature interactions: selection gestures/menu, tap zones, element clicks, bookmarks,
+    edge brightness, fixed chrome, read-aloud/paged-turn integration.
+- Do not read chapter files independently in the native engine. The route and controller
+  remain the sources of page windows and reading position.
+- The standalone `NativeReadPrototypeActivity` is an input/layout experiment only. It
+  bypasses page windows and the feature layer and must not be used as the production host.
+
+## Mandatory contracts
+
+Native body must consume `ReaderSessionViewModel` page windows/background/redraw state and
+use the controller for:
+
+- page turns: `completeComposePageTurn`;
+- scroll commits/peeks: `composeScrollPage`, `composeLongScrollPage`,
+  `composePrewarmReaderPages`;
+- chapter availability/boundary: `hasNextComposeChapter`, `hasPreviousComposeChapter`;
+- selection: `showComposeTextActionMenu`, `dismissTextActionMenu`, controller selection
+  flows and `composePageTurns` — unconsumed flows lose keyboard/volume/wheel page turns
+  because `tryEmit` succeeds without a collector;
+- element actions: `onComposeReaderElementClick`, `onComposeReaderElementLongPress`,
+  `readAloud` visible-text provider;
+- images via the controller image cache.
+
+Page-window mechanics that must stay atomic:
+
+- local/long windows advance via `peekScrollWindow`/`composeLongScrollPageSlice` and only
+  commit to the host after motion and touch stop (current 32/150 ms settle policy);
+- the host-echo protocol (`pendingPageBase`/`pendingPageWindow`) must stay shared;
+- preserve stable-window and long-window modes separately; they have different resistance
+  and velocity behavior;
+- scroll drawing uses the exact same window/offset as selection, read-aloud and handle
+  geometry.
+
+## Ordered implementation
+
+1. **Host seam** — add a text-body host with one engine selection, defaulting to the existing
+   `ReaderCanvasSurface`. Do not add a second controller or reader state. Verify compilation
+   and existing reader tests.
+2. **Headless scroll core** — extract scroll state, crossing reducer, long-window lifecycle,
+   resistance/snap and settle commit behind one non-Composable interface used by both bodies
+   during migration. Reuse `ReaderScrollPolicy`, `ReaderPageNavigator`,
+   `ReaderPageViewportLayout` and `LongScrollPageWindow` rather than duplicating math.
+3. **Native renderer** — new `View` draws the current `ReaderPageWindow` (page backgrounds,
+   text/image elements, decorations, search/read-aloud highlights). Prefer the existing
+   Android Canvas helpers (`ReaderTextDrawRuns`, `ReaderTextBackgroundLoader`,
+   `ReaderPageDecorationDrawCache`, `ReaderBookmarkBadgeRenderer`) and the existing
+   `ScrollPageDrawCache`. Text/background/image prep can remain off-main. Verify screenshot
+   parity and redraw on resume before switching the default.
+4. **Input migration** — move scroll drag/fling/resistance into the native body. The gesture
+   arbiter is the highest risk: selection handle priority, bookmark pull, edge brightness,
+   long-press/tap zones and horizontal paged turns must not be consumed twice. Move the
+   whole arbiter or expose explicit feature hooks; do not let two owners interpret the same
+   vertical gesture.
+5. **Feature parity and switch** — port selection geometry/handles/menu state, search/read
+   aloud overlays, element clicks, accessibility semantics and the `reader_content` test
+   tag. Keep the old Canvas body as fallback until the full test/screenshot matrix passes.
+6. **Delete old scroll kernel** — remove scroll-only state/effects/gesture branches and
+   `ScrollPageStack`; keep paged/curl, PDF, menus and feature controllers.
+
+## Verification expectations
+
+- Compile app core/comic variants.
+- Run reader core unit tests (navigation, scroll policy, selection geometry, accessibility,
+  visible text position).
+- Device matrix: single/long window, chapter boundary resistance/snap, target page turns,
+  TOC search hits, selection and menu actions, read-aloud follow, bookmarks, font/theme/
+  background image/night/e-ink, rotation/multi-window, return stack, PDF untouched.
+- Use `ReaderPerfTrace` markers and frame/screenshot probes for parity; do not judge the
+  native swap from an APK build alone.
+
+## Implementation status
+
+- Shared headless rules are in place: `ReaderChapterBoundaryPolicy` and
+  `ReaderScrollSettlePolicy`, wired into `ReaderCanvasSurface` with unit tests.
+- Native body rendering has started under `feature/reader/nativebody`:
+  - `ReaderNativeRenderPlan` computes visible page placements with the same
+    current-page-at-scroll-offset model as the old scroll draw loop.
+  - `ReaderNativeBodyView` is an Android `View` whose `onDraw` reuses
+    `drawScrollPageContent` via `CanvasDrawScope`, so typography, highlights, page
+    images and decorations keep the existing visual rules during migration.
+  - `drawScrollPageContent` and `isSearchResult` are now module-internal for that reuse.
+- Not yet wired: reader host/route switch, image and text-background prewarm,
+  fixed background and page chrome, scroll gesture ownership, selection handles and
+  the old-route fallback switch. Input and host integration must be completed before
+  enabling the native body by default.
