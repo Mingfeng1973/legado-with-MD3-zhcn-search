@@ -511,6 +511,10 @@
         <meta-data
             android:name="channel"
             android:value="${APP_CHANNEL_VALUE}" />
+        <activity
+            android:name=".ui.book.read.NativeReadPrototypeActivity"
+            android:exported="false"
+            android:theme="@style/Base.AppTheme" />
     </application>
 
     <queries>
