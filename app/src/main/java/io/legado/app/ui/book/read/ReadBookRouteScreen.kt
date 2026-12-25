@@ -223,23 +223,6 @@ fun ReadBookRouteScreen(
     val edgeBrightnessAvailable = readPreferences.edgeBrightnessGesture && !state.menuVisible
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val nativeReaderLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val data = result.data
-            val chapterIndex =
-                data?.getIntExtra(NativeReadPrototypeActivity.EXTRA_CHAPTER_INDEX, -1) ?: -1
-            val chapterPos =
-                data?.getIntExtra(NativeReadPrototypeActivity.EXTRA_CHAPTER_POS, 0) ?: 0
-            if (chapterIndex >= 0) {
-                viewModel.onIntent(ReadBookIntent.OpenChapterResult(chapterIndex, chapterPos))
-            }
-        }
-    }
-    val launchNativeReader = {
-        nativeReaderLauncher.launch(Intent(context, NativeReadPrototypeActivity::class.java))
-    }
     val appUiConfiguration = LocalAppUiConfiguration.current
     val isDarkTheme = appUiConfiguration.isDarkTheme
     val isEInkMode = appUiConfiguration.isEInkTheme
@@ -1199,7 +1182,6 @@ fun ReadBookRouteScreen(
         ReaderPerfTrace.marker("compose.chrome.end")
         // 仅测试期显示的滑动参数调试浮窗；定稿后关闭 FlingTuning.TEST_PANEL_ENABLED。
         FlingTuningPanel()
-        NativeReadPrototypeEntry(onClick = launchNativeReader)
     }
     ReaderPerfTrace.marker("compose.screen.end")
 }
