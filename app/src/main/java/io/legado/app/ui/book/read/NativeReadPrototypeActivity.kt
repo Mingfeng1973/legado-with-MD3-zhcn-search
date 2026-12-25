@@ -11,27 +11,49 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.text.HtmlCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.ViewCompat
+import io.legado.app.data.entities.BookChapter
+import io.legado.app.help.book.isImage
+import io.legado.app.help.book.isLocal
+import io.legado.app.help.book.isLocalManga
+import io.legado.app.help.book.isPdf
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.help.fontDir
 import io.legado.app.model.ReadBook
-import io.legado.app.model.reader.ReaderChapterInput
 import java.io.File
 
 /**
- * 原生连续滚动验证版：把当前章节纯文本放进系统 [ScrollView] + [TextView]。
+ * 原生连续滚动验证版：把章节纯文本放进系统 [ScrollView] + [TextView]。
  *
- * 这一版只验证执行模型：触摸、松手、惯性和帧调度全部由 Android 滚动容器负责，
- * 不再经过 Compose 指针协程。排版只保留当前字号、行距、字体、颜色、缩进和标题，
- * 不接图片、选字、搜索、朗读和翻章；验证滚动后再把这些能力迁到原生正文层。
+ * 这一版验证的是执行模型：普通拖动、松手、惯性仍交给 Android ScrollView；只有到章末/章首
+ * 继续向外拖动时，父层 [ChapterOverscrollLayout] 才接管那一段，复刻当前阅读器的阻尼、
+ * 最大拉力和换章阈值。章节切换用后台线程通过 Legado 的章节处理链路加载，不经过 Compose
+ * 指针/状态路径；旧阅读器的真实分页渲染、选字、搜索、朗读和图片仍留在旧模式里。
  */
 class NativeReadPrototypeActivity : AppCompatActivity() {
+    private lateinit var scrollView: ScrollView
+    private lateinit var overscrollLayout: ChapterOverscrollLayout
+    private lateinit var bodyView: TextView
+    private var titleView: TextView? = null
+    private var loader: NativeReadChapterLoader? = null
+    private var chapters: List<BookChapter>? = null
+    private var currentIndex = -1
+    private var currentPosition = -1
+    private var pendingSwitchTarget: Int? = null
+    private var pendingSwitchDirection = 0
+    private val chapterCache = object : LinkedHashMap<Int, NativeReadChapter>(4, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Int, NativeReadChapter>?,
+        ): Boolean = size > 4
+    }
+    private val loadingChapters = mutableSetOf<Int>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         supportActionBar?.hide()
@@ -50,24 +72,31 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
         }
 
         val input = ReadBook.readerChapterInputWindow.current
-        if (input == null) {
-            val message = TextView(this).apply {
-                text = "当前章节还没有加载完。\n请返回正文，等页面出来后再次打开原生滚动测试。"
-                setTextColor(ReadBookConfig.textColor)
-                textSize = 17f
-                gravity = Gravity.CENTER
-                setPadding(dp(24), dp(24), dp(24), dp(24))
-                setBackgroundColor(background)
-            }
-            setContentView(message)
+        val currentBook = ReadBook.book
+        if (input == null || currentBook == null ||
+            !currentBook.isLocal || currentBook.isImage || currentBook.isPdf ||
+            currentBook.isLocalManga
+        ) {
+            showMessage(
+                "当前章节还没有加载完，或者这不是本地文字书。\n" +
+                    "请返回正文，等页面出来后再次打开原生滚动测试。",
+                background,
+            )
             return
         }
+        val initialChapter = NativeReadChapter(
+            index = input.chapter.index,
+            title = input.displayTitle,
+            body = buildNativeChapterBody(input.content.textList),
+        )
+        currentIndex = initialChapter.index
+        chapterCache[initialChapter.index] = initialChapter
 
-        val scrollView = ScrollView(this).apply {
+        scrollView = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            setBackgroundColor(background)
+            setBackgroundColor(Color.TRANSPARENT)
         }
         ViewCompat.setOnApplyWindowInsetsListener(scrollView) { view, insets ->
             val bars = insets.getInsets(
@@ -84,9 +113,8 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
         val baseTypeface = resolveTypeface()
         val titleMode = ReadBookConfig.titleMode
 
-        if (titleMode != 2 && input.displayTitle.isNotBlank()) {
-            val titleView = TextView(this).apply {
-                text = htmlOrPlain(input.displayTitle)
+        if (titleMode != 2) {
+            titleView = TextView(this).apply {
                 setTextColor(ReadBookConfig.resolvedTitleColor)
                 setTextSize(
                     TypedValue.COMPLEX_UNIT_SP,
@@ -111,7 +139,7 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             )
         }
 
-        val bodyView = TextView(this).apply {
+        bodyView = TextView(this).apply {
             setTextColor(ReadBookConfig.textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, ReadBookConfig.textSize.toFloat())
             setLineSpacing(0f, (ReadBookConfig.lineSpacingExtra / 10f).coerceAtLeast(1f))
@@ -121,7 +149,6 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             setTextIsSelectable(false)
             setHorizontallyScrolling(false)
             includeFontPadding = false
-            text = buildChapterText(input)
         }
         container.addView(
             bodyView,
@@ -131,48 +158,144 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             ),
         )
         scrollView.addView(container)
-        setContentView(scrollView)
 
-        // 近似落到当前章节阅读位置，避免每次从章首开始；它只是验证原型的便利定位。
-        val chapterPos = ReadBook.durChapterPos
-        if (chapterPos > 0) {
-            scrollView.post {
-                val total = bodyView.text?.length ?: 0
-                val contentHeight = scrollView.getChildAt(0)?.height ?: 0
-                if (total > 0 && contentHeight > 0) {
-                    val y = (contentHeight.toLong() * chapterPos.coerceAtMost(total) / total).toInt()
-                    scrollView.scrollTo(
-                        0,
-                        y.coerceIn(0, maxOf(0, contentHeight - scrollView.height)),
-                    )
+        overscrollLayout = ChapterOverscrollLayout(this, scrollView).apply {
+            setBackgroundColor(background)
+            canPullNext = { canSwitch(1) }
+            canPullPrevious = { canSwitch(-1) }
+            onPullReleased = { direction -> requestChapterSwitch(direction) }
+        }
+        setContentView(overscrollLayout)
+
+        showChapter(
+            initialChapter,
+            startAtBottom = false,
+            initialChapterPos = ReadBook.durChapterPos,
+        )
+
+        val currentLoader = NativeReadChapterLoader(currentBook)
+        loader = currentLoader
+        currentLoader.loadChapterList { result ->
+            if (isFinishing || isDestroyed) return@loadChapterList
+            result.onSuccess { list ->
+                chapters = list
+                currentPosition = list.indexOfFirst { it.index == currentIndex }
+                prefetchNeighbors()
+            }.onFailure {
+                toast("读取章节目录失败：${it.localizedMessage ?: "未知错误"}")
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        loader?.shutdown()
+        loader = null
+        super.onDestroy()
+    }
+
+    private fun showChapter(
+        chapter: NativeReadChapter,
+        startAtBottom: Boolean = false,
+        initialChapterPos: Int? = null,
+    ) {
+        if (isFinishing || isDestroyed) return
+        overscrollLayout.resetBoundaryPull()
+        currentIndex = chapter.index
+        chapterCache[chapter.index] = chapter
+        titleView?.apply {
+            text = chapter.title
+            visibility = if (chapter.title.isBlank()) View.GONE else View.VISIBLE
+        }
+        bodyView.text = chapter.body
+        scrollView.post {
+            val contentHeight = scrollView.getChildAt(0)?.height ?: 0
+            val maxScroll = (contentHeight - scrollView.height).coerceAtLeast(0)
+            val target = when {
+                initialChapterPos != null && initialChapterPos > 0 -> {
+                    val total = bodyView.text?.length ?: 0
+                    if (total > 0) {
+                        (contentHeight.toLong() * initialChapterPos.coerceAtMost(total) / total)
+                            .toInt()
+                    } else {
+                        0
+                    }
+                }
+
+                startAtBottom -> maxScroll
+                else -> 0
+            }
+            scrollView.scrollTo(0, target.coerceIn(0, maxScroll))
+        }
+    }
+
+    private fun canSwitch(direction: Int): Boolean {
+        if (pendingSwitchTarget != null) return false
+        val list = chapters ?: return false
+        if (currentPosition < 0) return false
+        return list.getOrNull(currentPosition + direction) != null
+    }
+
+    private fun requestChapterSwitch(direction: Int) {
+        if (isFinishing || isDestroyed || pendingSwitchTarget != null) return
+        val list = chapters ?: return
+        if (currentPosition < 0) return
+        val targetPosition = currentPosition + direction
+        val targetChapter = list.getOrNull(targetPosition) ?: return
+        pendingSwitchTarget = targetChapter.index
+        pendingSwitchDirection = direction
+        val cached = chapterCache[targetChapter.index]
+        if (cached != null) {
+            pendingSwitchTarget = null
+            currentPosition = targetPosition
+            showChapter(cached, startAtBottom = direction < 0)
+            prefetchNeighbors()
+            return
+        }
+        toast(if (direction > 0) "正在加载下一章…" else "正在加载上一章…")
+        loadChapter(targetChapter)
+    }
+
+    private fun prefetchNeighbors() {
+        val list = chapters ?: return
+        if (currentPosition < 0) return
+        list.getOrNull(currentPosition - 1)?.let(::loadChapter)
+        list.getOrNull(currentPosition + 1)?.let(::loadChapter)
+    }
+
+    private fun loadChapter(chapter: BookChapter) {
+        if (chapterCache.containsKey(chapter.index) || !loadingChapters.add(chapter.index)) {
+            return
+        }
+        val currentLoader = loader
+        if (currentLoader == null) {
+            loadingChapters.remove(chapter.index)
+            return
+        }
+        currentLoader.loadChapter(chapter) { result ->
+            loadingChapters.remove(chapter.index)
+            if (isFinishing || isDestroyed) return@loadChapter
+            result.onSuccess { loaded ->
+                chapterCache[chapter.index] = loaded
+                if (pendingSwitchTarget == chapter.index) {
+                    pendingSwitchTarget = null
+                    val direction = pendingSwitchDirection
+                    currentPosition = chapters?.indexOfFirst { it.index == chapter.index }
+                        ?: currentPosition
+                    showChapter(loaded, startAtBottom = direction < 0)
+                    prefetchNeighbors()
+                }
+            }.onFailure {
+                if (pendingSwitchTarget == chapter.index) {
+                    pendingSwitchTarget = null
+                    toast("加载章节失败：${it.localizedMessage ?: "未知错误"}")
                 }
             }
         }
     }
 
-    private fun buildChapterText(input: ReaderChapterInput): CharSequence {
-        val raw = input.content.textList.joinToString("\n")
-        if (HTML_TAG.containsMatchIn(raw)) {
-            val parsed = HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_LEGACY)
-            if (parsed.isNotBlank()) return parsed
-            return raw
-        }
-        val indent = ReadBookConfig.paragraphIndent
-        return input.content.textList.joinToString("\n") { paragraph ->
-            when {
-                paragraph.isBlank() -> ""
-                paragraph.first().isWhitespace() || indent.isEmpty() -> paragraph
-                else -> indent + paragraph
-            }
-        }
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
-
-    private fun htmlOrPlain(value: String): CharSequence =
-        if (HTML_TAG.containsMatchIn(value)) {
-            HtmlCompat.fromHtml(value, HtmlCompat.FROM_HTML_MODE_LEGACY)
-        } else {
-            value
-        }
 
     private fun resolveTypeface(): Typeface {
         val configured = ReadBookConfig.textFont.trim()
@@ -189,14 +312,34 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             .getOrDefault(Typeface.DEFAULT)
     }
 
+    private fun showMessage(message: String, background: Int) {
+        val view = TextView(this).apply {
+            text = message
+            setTextColor(ReadBookConfig.textColor)
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setBackgroundColor(background)
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            v.setPadding(
+                bars.left + dp(24),
+                bars.top + dp(24),
+                bars.right + dp(24),
+                bars.bottom + dp(24),
+            )
+            insets
+        }
+        setContentView(view)
+    }
+
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
             value.toFloat(),
             resources.displayMetrics,
         ).toInt()
-
-    private companion object {
-        val HTML_TAG = Regex("<\\s*/?\\s*[a-zA-Z][^>]*>")
-    }
 }
