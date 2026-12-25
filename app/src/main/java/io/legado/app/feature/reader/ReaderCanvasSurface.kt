@@ -183,6 +183,7 @@ import io.legado.app.feature.reader.platform.ReaderTextBackgroundLoader
 import io.legado.app.feature.reader.platform.ReaderScrollTrace
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -220,7 +221,7 @@ private const val MAX_GOOGLE_CURL_READY_WAIT_FRAMES = 30
  * v117 诊断版临时开关：新内核滚动期间不提交宿主页窗口、不刷新页码/固定层，
  * 用于隔离“慢滑松手后抖动是否由停稳提交/重组触发”。定位后必须恢复 false 并移除。
  */
-private const val DiagnosticDisableLongScrollCommit = true
+private const val DiagnosticDisableLongScrollCommit = false
 
 @Composable
 fun ReaderCanvasSurface(
@@ -2530,7 +2531,13 @@ fun ReaderCanvasSurface(
                             "velocity=$velocity kernel=${longScrollKernelActive()} " +
                                 "tuning=${FlingTuning.enabled} offset=$scrollOffset",
                         )
-                        pageMotionJob = animationScope.launch {
+                        // 松手这一刻立即进入惯性循环（直到第一帧挂起），不要在协程队列里再等
+                        // 一次调度；诊断日志显示部分松手首帧会晚 27-32ms。
+                        pageMotionJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            ReaderScrollTrace.event(
+                                "FLING_LOOP_START",
+                                "velocity=$velocity",
+                            )
                             scrollMotionActive = true
                             try {
                                 var boundaryWindow: ReaderPageWindow? = null
