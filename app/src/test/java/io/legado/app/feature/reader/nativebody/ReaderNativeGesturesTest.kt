@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -196,6 +197,42 @@ class ReaderNativeGesturesTest {
         assertTrue(oldGestureCancelled)
         runtime.cancel()
         advanceUntilIdle()
+    }
+
+    @Test
+    fun `native body view forwards touch samples with its laid-out size`() {
+        val view = ReaderNativeBodyView(RuntimeEnvironment.getApplication())
+        view.layout(0, 0, 1080, 1920)
+        var receivedWidth = -1
+        var receivedHeight = -1
+        val actions = mutableListOf<Int>()
+        view.setGestureHandler { event, width, height ->
+            receivedWidth = width
+            receivedHeight = height
+            actions += event.actionMasked
+            true
+        }
+
+        val down = motionEvent(
+            action = MotionEvent.ACTION_DOWN,
+            time = 100L,
+            points = listOf(0 to Offset(10f, 20f)),
+        )
+        assertTrue(view.onTouchEvent(down))
+        down.recycle()
+
+        assertEquals(1080, receivedWidth)
+        assertEquals(1920, receivedHeight)
+        assertEquals(listOf(MotionEvent.ACTION_DOWN), actions)
+
+        view.setGestureHandler(null)
+        val ignored = motionEvent(
+            action = MotionEvent.ACTION_DOWN,
+            time = 200L,
+            points = listOf(0 to Offset(10f, 20f)),
+        )
+        assertFalse(view.onTouchEvent(ignored))
+        ignored.recycle()
     }
 
     private fun motionEvent(

@@ -2,6 +2,16 @@ name: Build Release APK for User
 
 on:
   workflow_dispatch:
+    inputs:
+      branch:
+        description: '要构建的分支'
+        required: true
+        default: 'main'
+      test_release:
+        description: '构建 release-like 测试包（.test 包名，可与正式版并行安装）'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -12,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.event.inputs.branch }}
           fetch-depth: 0
           submodules: true
 
@@ -43,20 +53,33 @@ jobs:
             echo "RELEASE_KEY_PASSWORD=legado123"
           } >> $GITHUB_WORKSPACE/gradle.properties
 
-      - name: Build Release (noR8) APK
-        run: |
-          chmod +x gradlew
-          bash scripts/run-gradle-with-retry.sh ./gradlew assembleAppCoreNoR8 -PenableAbiSplits=false --no-daemon --no-configuration-cache
+      - name: Build Release (noR8) or TestRelease APK
         env:
+          TEST_RELEASE: ${{ github.event.inputs.test_release }}
           COMMIT_NUMBER: 100
           APP_VERSION_NAME: 3.26.35
+        run: |
+          chmod +x gradlew
+          if [ "$TEST_RELEASE" = "true" ]; then
+            TASK=assembleAppCoreTestRelease
+          else
+            TASK=assembleAppCoreNoR8
+          fi
+          bash scripts/run-gradle-with-retry.sh ./gradlew "$TASK" -PenableAbiSplits=false --no-daemon --no-configuration-cache
 
       - name: Verify APK
-        run: |
-          ls -la app/build/outputs/apk/appCore/noR8/
-          find app/build/outputs/apk/appCore/noR8/ -name "*.apk"
+        run: find app/build/outputs/apk/appCore -name "*.apk"
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload standard APK
+        if: ${{ github.event.inputs.test_release != 'true' }}
+        uses: actions/upload-artifact@v4
         with:
           name: legado-release-apk
           path: app/build/outputs/apk/appCore/noR8/*.apk
+
+      - name: Upload test-release APK
+        if: ${{ github.event.inputs.test_release == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: legado-test-release-apk
+          path: app/build/outputs/apk/appCore/testRelease/*.apk

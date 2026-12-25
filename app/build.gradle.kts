@@ -120,6 +120,16 @@ android {
             matchingFallbacks += listOf("release")
             versionNameSuffix = "-noR8"
         }
+        /**
+         * Release-like test package: same release runtime/optimization settings as noR8,
+         * but a parallel application id so it can be installed beside the main build.
+         * It is signed with the release keystore when one is supplied by the build job.
+         */
+        create("testRelease") {
+            initWith(getByName("noR8"))
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+        }
         getByName("debug") {
             applicationIdSuffix = ".debug"
             if (project.hasProperty("RELEASE_STORE_FILE")) {
