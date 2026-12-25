@@ -80,6 +80,7 @@ import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.PlaybackCapsuleGateway
 import io.legado.app.domain.model.PlaybackCapsuleSource
 import io.legado.app.domain.model.PlaybackCapsuleState
+import io.legado.app.feature.reader.nativebody.ReaderNativeGestureRouter
 import io.legado.app.help.LocalNetworkAccess
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.StorageAccessPermission
@@ -1273,6 +1274,11 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
 
     private fun Intent.hasExplicitStartRoute(): Boolean {
         return hasExtra(MainIntent.EXTRA_START_ROUTE)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ReaderNativeGestureRouter.dispatchTouchEvent(ev)) return true
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
