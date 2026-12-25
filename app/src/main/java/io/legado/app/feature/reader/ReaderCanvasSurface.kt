@@ -2639,6 +2639,12 @@ fun ReaderCanvasSurface(
             null
         }
 
+    DisposableEffect(nativeScrollGestureActive) {
+        onDispose {
+            nativeReaderGestureRuntime.cancel()
+        }
+    }
+
     Box(modifier
         .clearAndSetSemantics {
             accessibilityPage?.let { page ->
