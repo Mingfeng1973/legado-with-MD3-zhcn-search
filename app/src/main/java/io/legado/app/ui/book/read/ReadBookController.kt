@@ -82,6 +82,7 @@ import io.legado.app.model.analyzeRule.AnalyzeUrl.Companion.paramPattern
 import io.legado.app.model.localBook.LocalBookSemanticHtml
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isPdf
+import io.legado.app.help.book.isImage
 import io.legado.app.model.reader.ReaderChapterInput
 import io.legado.app.receiver.NetworkChangedListener
 import io.legado.app.receiver.TimeBatteryReceiver
@@ -3173,9 +3174,10 @@ class ReadBookController(
         return pages.subList(start, end + 1).toList()
     }
 
-    /** 第一版独立长窗口滚动内核先只对本地书启用；非本地书继续走原有内核。 */
+    /** 只覆盖本地文字书；本地 PDF/图片书继续走原有内核。 */
     fun isLongScrollKernelEnabled(): Boolean =
-        ReadBook.book?.isLocal == true && directReaderPages.isNotEmpty()
+        ReadBook.book?.let { it.isLocal && !it.isImage && !it.isPdf } == true &&
+            directReaderPages.isNotEmpty()
 
     private data class StableExtrasKey(
         val selection: ReaderSelection?,
