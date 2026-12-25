@@ -918,6 +918,7 @@ fun ReadBookRouteScreen(
                     prebuildStableWindowExtras = controller::prebuildStableWindowExtraPages,
                     peekScrollWindow = controller::peekComposeScrollWindow,
                     commitScrollPage = controller::commitComposeScrollPage,
+                    commitLongScrollPage = controller::commitLongScrollPage,
                     loadLongScrollPageSlice = controller::composeLongScrollPageSlice,
                     useLongScrollKernel = {
                         readPreferences.optimizeRender && controller.isLongScrollKernelEnabled()
