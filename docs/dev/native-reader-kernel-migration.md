@@ -109,3 +109,13 @@ Page-window mechanics that must stay atomic:
   fixed background and page chrome, scroll gesture ownership, selection handles and
   the old-route fallback switch. Input and host integration must be completed before
   enabling the native body by default.
+- The old `ScrollPageStack` now has an AndroidView rendering branch
+  (`USE_NATIVE_SCROLL_BODY`, currently true) with the previous Compose Canvas retained as
+  a fallback. The native branch shares the existing `ScrollPageDrawCache` and page-image
+  state; `scrollOffset` writes notify the View directly through
+  `ReaderNativeScrollOffsetDelegate` instead of going through recomposition. Text-background
+  and image prewarm completions explicitly invalidate the View. The old Compose gesture
+  loop and feature overlays still own input/selection/chrome for this step.
+- Remaining risks to close before removing the fallback: touch pass-through, z-order and
+  Compose interop effects (haze/backdrop sampling, ancestor alpha/transforms), native
+  selection handles/magnifier, and full frame/screenshot parity on device.
