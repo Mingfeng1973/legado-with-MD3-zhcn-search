@@ -54,7 +54,7 @@ internal class ReaderNativeBodyView(
     init {
         isClickable = false
         isFocusable = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     fun setPageLayout(
