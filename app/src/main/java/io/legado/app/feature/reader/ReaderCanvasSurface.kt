@@ -287,6 +287,8 @@ fun ReaderCanvasSurface(
     peekScrollWindow: (ReaderPageId, ReaderTurnDirection) -> ReaderPageWindow? = { _, _ -> null },
     /** 手势与惯性都停稳后，把本地窗口最终页一次性同步给宿主。 */
     commitScrollPage: (ReaderPageId) -> ReaderPageWindow? = { null },
+    /** 长窗口跨到相邻章后，停稳时一次补齐章节与页面；旧内核不使用。 */
+    commitLongScrollPage: (ReaderPageId) -> ReaderPageWindow? = { null },
     /** 独立长窗口内核的原始页面切片：不装饰、不提交宿主位置。 */
     loadLongScrollPageSlice: (ReaderPageId, Int, Int) -> List<ReaderPage> =
         { _, _, _ -> emptyList() },
@@ -302,6 +304,7 @@ fun ReaderCanvasSurface(
     val latestHostPages by rememberUpdatedState(hostPages)
     val latestPeekScrollWindow by rememberUpdatedState(peekScrollWindow)
     val latestCommitScrollPage by rememberUpdatedState(commitScrollPage)
+    val latestCommitLongScrollPage by rememberUpdatedState(commitLongScrollPage)
     val latestLoadLongScrollPageSlice by rememberUpdatedState(loadLongScrollPageSlice)
     val latestUseLongScrollKernel by rememberUpdatedState(useLongScrollKernel)
     val longScrollWindow = remember {
@@ -591,7 +594,11 @@ fun ReaderCanvasSurface(
                     if (hostWindow.current?.id == localId) {
                         localScrollWindow = null
                     } else {
-                        val committed = latestCommitScrollPage(localId)
+                        val committed = if (longScrollKernelActive()) {
+                            latestCommitLongScrollPage(localId)
+                        } else {
+                            latestCommitScrollPage(localId)
+                        }
                         if (committed != null) {
                             pendingPageBase = latestHostPages
                             pendingPageWindow = committed
@@ -1188,7 +1195,7 @@ fun ReaderCanvasSurface(
         val viewport = page.scrollViewportExtentPx()
         val atChapterStart = window.previous?.id?.chapterIndex != page.id.chapterIndex
         val noAnimation = !ReaderGestureSettingsPolicy.animatesScrollPage(latestNoAnimationScrollPage)
-        if (latestFlingNoChapterCross) {
+        if (latestFlingNoChapterCross && !longScrollKernelActive()) {
             val nextBoundary = if (direction == ReaderTurnDirection.NEXT &&
                 latestHasNextChapter()
             ) {
@@ -2109,7 +2116,7 @@ fun ReaderCanvasSurface(
                         } else if (scrollDrag) {
                             if (chapterSnapActive) {
                                 change.consume()
-                            } else if (!latestFlingNoChapterCross) {
+                            } else if (!latestFlingNoChapterCross || longScrollKernelActive()) {
                                 // 关闭章末阻力：恢复 v11 连续滚动，跨章直接由滚动策略折算。
                                 scrollChapterResistDirection = null
                                 scrollChapterResistRawPx = 0f
@@ -2449,7 +2456,8 @@ fun ReaderCanvasSurface(
                                     if (delta == 0f) return false
                                     val window = currentPageWindow()
                                     val page = window.current ?: return true
-                                    val blockChapterCross = latestFlingNoChapterCross
+                                    val blockChapterCross =
+                                        latestFlingNoChapterCross && !longScrollKernelActive()
                                     val canTurnPrevious = if (blockChapterCross) {
                                         window.previous?.id?.chapterIndex == page.id.chapterIndex
                                     } else {
