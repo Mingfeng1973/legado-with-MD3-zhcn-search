@@ -64,12 +64,14 @@ internal object ReaderNativePdfGestureMath {
 
     fun calculatePan(changes: List<ReaderRawPointerChange>): Offset {
         var pan = Offset.Zero
+        var count = 0
         for (change in changes) {
             if (change.pressed && change.previousPressed) {
                 pan += change.position - change.previousPosition
+                count++
             }
         }
-        return pan
+        return if (count == 0) Offset.Zero else pan / count.toFloat()
     }
 
     fun lockPanToVertical(pan: Offset): Offset = Offset(0f, pan.y)

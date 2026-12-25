@@ -42,7 +42,7 @@ class ReaderNativePdfGestureMathTest {
 
         val transform = event.calculatePdfPointerTransform()
 
-        assertEquals(2f, transform.zoomChange, 0.0001f)
+        assertEquals(1.5f, transform.zoomChange, 0.0001f)
         assertEquals(Offset.Zero, transform.panChange)
         assertEquals(Offset(200f, 100f), transform.centroid)
     }
