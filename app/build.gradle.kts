@@ -127,7 +127,9 @@ android {
          */
         create("releaseTest") {
             initWith(getByName("noR8"))
-            applicationIdSuffix = ".test"
+            // google-services.json only has clients for the production and .debug packages;
+            // the test channel stays parallel to production by taking the existing .debug id.
+            applicationIdSuffix = ".debug"
             versionNameSuffix = "-test"
         }
         getByName("debug") {

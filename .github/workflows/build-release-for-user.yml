@@ -8,7 +8,7 @@ on:
         required: true
         default: 'main'
       test_release:
-        description: '构建 release-like 测试包（.test 包名，可与正式版并行安装）'
+        description: '构建 release-like 测试包（.debug 包名，可与正式版并行安装；与旧 debug 签名不兼容）'
         type: boolean
         required: false
         default: false
