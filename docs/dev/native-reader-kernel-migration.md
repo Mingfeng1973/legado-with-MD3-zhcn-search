@@ -146,8 +146,8 @@ Scroll-mode behaviours that must be covered before enabling a native session:
   dragging, magnifier, clearing, selection-menu anchor and cross-page extension;
 - bookmark pull/toggle and its returning hint;
 - screen-edge brightness drag/cancel and HUD;
-- `onReaderInteraction`, `readerTouchActive`, `readerTouchActive`-dependent settle
-  gates, accessibility scroll/turn semantics, and page-commit callbacks;
+- `onReaderInteraction`, `readerTouchActive`-dependent settle gates, accessibility
+  scroll/turn semantics, and page-commit callbacks;
 - paged/curl modes must continue to use the original Compose arbiter until explicitly
   migrated.
 
