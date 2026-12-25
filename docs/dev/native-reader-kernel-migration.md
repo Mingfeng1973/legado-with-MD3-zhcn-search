@@ -28,8 +28,9 @@ feature parity is verified. Do not ship a partial native UI as the default.
     edge brightness, fixed chrome, read-aloud/paged-turn integration.
 - Do not read chapter files independently in the native engine. The route and controller
   remain the sources of page windows and reading position.
-- The standalone `NativeReadPrototypeActivity` is an input/layout experiment only. It
-  bypasses page windows and the feature layer and must not be used as the production host.
+- The standalone `NativeReadPrototypeActivity` and its manual reader entry were removed
+  after the integrated native body opened successfully in a debug build. The saved
+  history retains the experiment; production now has one reader body path.
 
 ## Mandatory contracts
 
@@ -105,17 +106,19 @@ Page-window mechanics that must stay atomic:
     `drawScrollPageContent` via `CanvasDrawScope`, so typography, highlights, page
     images and decorations keep the existing visual rules during migration.
   - `drawScrollPageContent` and `isSearchResult` are now module-internal for that reuse.
-- Not yet wired: reader host/route switch, image and text-background prewarm,
-  fixed background and page chrome, scroll gesture ownership, selection handles and
-  the old-route fallback switch. Input and host integration must be completed before
-  enabling the native body by default.
-- The old `ScrollPageStack` now has an AndroidView rendering branch
-  (`USE_NATIVE_SCROLL_BODY`, currently true) with the previous Compose Canvas retained as
-  a fallback. The native branch shares the existing `ScrollPageDrawCache` and page-image
-  state; `scrollOffset` writes notify the View directly through
-  `ReaderNativeScrollOffsetDelegate` instead of going through recomposition. Text-background
-  and image prewarm completions explicitly invalidate the View. The old Compose gesture
-  loop and feature overlays still own input/selection/chrome for this step.
-- Remaining risks to close before removing the fallback: touch pass-through, z-order and
-  Compose interop effects (haze/backdrop sampling, ancestor alpha/transforms), native
-  selection handles/magnifier, and full frame/screenshot parity on device.
+- The `ScrollPageStack` AndroidView branch is wired into the original reader. It shares
+  the existing `ScrollPageDrawCache` and page-image state; `scrollOffset` writes notify
+  the View directly through `ReaderNativeScrollOffsetDelegate` instead of going through
+  recomposition. Text-background and image prewarm completions explicitly invalidate the
+  View. Fixed background, page chrome and the Compose pointer/gesture loop still own their
+  existing paths.
+- The old Compose scroll draw closure and fallback switch have been removed; the
+  AndroidView is the only continuous-scroll draw path. Compile-only CI on the WIP branch
+  succeeded after this removal. Remaining work: native gesture ownership, selection
+  handles/magnifier, Compose interop effects (haze/backdrop sampling, ancestor
+  alpha/transforms), fixed background/page chrome, and device frame/screenshot parity.
+- Device smoke test on the installed debug variant: the test TXT opened in the original
+  reader, the native body rendered text, accessibility scrolling advanced pages and
+  updated the page indicator, and the original reader menu opened over it. Raw swipe/fling
+  quality and selection are still pending, as is the debug rebuild after removing the
+  prototype entry.
