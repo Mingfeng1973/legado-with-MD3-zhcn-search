@@ -305,9 +305,11 @@ fun ReaderCanvasSurface(
     val latestLoadLongScrollPageSlice by rememberUpdatedState(loadLongScrollPageSlice)
     val latestUseLongScrollKernel by rememberUpdatedState(useLongScrollKernel)
     val longScrollWindow = remember {
-        LongScrollPageWindow { pageId, before, after ->
-            latestLoadLongScrollPageSlice(pageId, before, after)
-        }
+        LongScrollPageWindow(
+            loadWindow = { pageId, before, after ->
+                latestLoadLongScrollPageSlice(pageId, before, after)
+            },
+        )
     }
     val pages = ReaderPageNavigator.resolveWindow(hostPages, pendingPageBase, pendingPageWindow)
     // 手势协程长驻（pointerInput 只在 key 变化时重启），闭包捕获的组合期值会过期；
