@@ -2692,7 +2692,6 @@ fun ReaderCanvasSurface(
                     redrawSignal = redrawSignal,
                     windowProvider = { currentPageWindow() },
                     cache = scrollDrawCache,
-                    offsetYState = scrollOffsetState,
                     selection = selectionColor,
                     readAloud = textAccentColor,
                     solidBackground = solidPageBackground(backgroundColor, pageBackgroundImage, backgroundImageAlpha),
@@ -3227,15 +3226,12 @@ private data class ScrollPrewarmTrigger(
     val externalRevision: Long,
 )
 
-/** 开发期原生正文渲染开关；旧 Canvas 分支保留到功能回归完成后再删除。 */
-private const val USE_NATIVE_SCROLL_BODY = true
 
 @Composable
 private fun ScrollPageStack(
     redrawSignal: State<Long>,
     windowProvider: () -> ReaderPageWindow,
     cache: ScrollPageDrawCache,
-    offsetYState: androidx.compose.runtime.MutableFloatState,
     selection: Color,
     readAloud: Color,
     solidBackground: Color?,
@@ -3503,135 +3499,42 @@ private fun ScrollPageStack(
             }
     }
     val latestSelectionProviderState = rememberUpdatedState(selectionProvider)
-    val pageImageProvider: (ReaderElement.Image) -> Bitmap? = remember {
-        { element -> pageImages[element] ?: latestCachedImage(element) }
-    }
-    val onDraw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(
-        redrawSignal,
-        cache,
-        selection,
-        readAloud,
-        solidBackground,
-        selectionPreviewStyle,
-        pageImageProvider,
-        castColorArgb,
-        castVariantArgb,
-    ) {
-        {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            ReaderNativeBodyView(context, cache).also { view ->
+                nativeBodyBridge.attach(view)
+            }
+        },
+        update = { view ->
             redrawSignal.value
-            val imagesForDraw = pageImages
-            val activeSelection = latestSelectionProviderState.value.invoke()
-            val translationY = offsetYState.floatValue - renderCurrentTopOffsetState.value
-            val viewportHeight = size.height
-            // 即使只画可见页，页内也只遍历/绘制视口附近的元素（对照静读天下的可见行绘制）。
-            // Ruby/斜体可能略超出字框，留两行左右余量。
-            val visibleMarginPx = 256f
-            fun drawOne(page: ReaderPage, screenTopY: Float) {
-                val data = cache.ensure(page)
-                val selectedBounds = if (activeSelection != null || page.searchStart != null) {
-                    data.textElements
-                        .filter {
-                            page.isSearchResult(it) ||
-                                    activeSelection?.contains(it, page.id.chapterIndex) == true
-                        }
-                        .map(ReaderElement.Text::bounds)
-                        .mergeSelectionBounds()
-                } else emptyList()
-                withTransform({ translate(0f, screenTopY) }) {
-                    drawScrollPageContent(
-                        page,
-                        data,
-                        selection,
-                        readAloud,
-                        activeSelection,
-                        selectedBounds,
-                        selectionPreviewStyle,
-                        solidBackground,
-                        imageProvider = { element ->
-                            imagesForDraw[element] ?: pageImageProvider(element)
-                        },
-                        castColorArgb,
-                        castVariantArgb,
-                        visibleTopPx = -screenTopY - visibleMarginPx,
-                        visibleBottomPx = viewportHeight - screenTopY + visibleMarginPx,
-                    )
-                }
+            val window = latestWindowProvider()
+            view.setPageLayout(
+                pages = renderPagesState.value,
+                currentPageTopOffsetPx = renderCurrentTopOffsetState.value,
+                window = window,
+            )
+            view.setSelection(
+                selection = latestSelectionProviderState.value.invoke(),
+                previewStyle = selectionPreviewStyle,
+            )
+            view.setPalette(
+                ReaderNativeBodyPalette(
+                    selectionColor = selection,
+                    readAloudColor = readAloud,
+                    solidBackground = solidBackground,
+                    castColorArgb = castColorArgb,
+                    castVariantArgb = castVariantArgb,
+                ),
+            )
+            view.setImageProvider { element ->
+                pageImages[element] ?: latestCachedImage(element)
             }
-            fun drawIfVisible(page: ReaderPage, screenTopY: Float) {
-                if (screenTopY + page.scrollExtentPx > 0f && screenTopY < viewportHeight) {
-                    drawOne(page, screenTopY)
-                }
-            }
-            val renderPages = renderPagesState.value
-            if (renderPages.isEmpty()) {
-                // 首帧/无窗口兜底：稳定窗口尚未准备好时先按当前四页窗口绘制。
-                val window = latestWindowProvider()
-                val current = window.current
-                if (current != null) {
-                    window.previous?.let { drawIfVisible(it, -it.scrollExtentPx + translationY) }
-                    drawIfVisible(current, translationY)
-                    window.next?.let { next ->
-                        drawIfVisible(next, current.scrollExtentPx + translationY)
-                        window.nextPlus?.let { following ->
-                            drawIfVisible(
-                                following,
-                                current.scrollExtentPx + next.scrollExtentPx + translationY,
-                            )
-                        }
-                    }
-                }
-            } else {
-                var stackOffsetY = 0f
-                for (page in renderPages) {
-                    drawIfVisible(page, stackOffsetY + translationY)
-                    stackOffsetY += page.scrollExtentPx
-                }
-            }
-        }
-    }
-    if (USE_NATIVE_SCROLL_BODY) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                ReaderNativeBodyView(context, cache).also { view ->
-                    nativeBodyBridge.attach(view)
-                }
-            },
-            update = { view ->
-                redrawSignal.value
-                val window = latestWindowProvider()
-                view.setPageLayout(
-                    pages = renderPagesState.value,
-                    currentPageTopOffsetPx = renderCurrentTopOffsetState.value,
-                    window = window,
-                )
-                view.setSelection(
-                    selection = latestSelectionProviderState.value.invoke(),
-                    previewStyle = selectionPreviewStyle,
-                )
-                view.setPalette(
-                    ReaderNativeBodyPalette(
-                        selectionColor = selection,
-                        readAloudColor = readAloud,
-                        solidBackground = solidBackground,
-                        castColorArgb = castColorArgb,
-                        castVariantArgb = castVariantArgb,
-                    ),
-                )
-                view.setImageProvider { element ->
-                    pageImages[element] ?: latestCachedImage(element)
-                }
-            },
-            onRelease = { view ->
-                nativeBodyBridge.detach(view)
-            },
-        )
-    } else {
-        Canvas(
-            modifier = Modifier.fillMaxSize(),
-            onDraw = onDraw,
-        )
-    }
+        },
+        onRelease = { view ->
+            nativeBodyBridge.detach(view)
+        },
+    )
 }
 
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageContent(
