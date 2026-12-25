@@ -1,5 +1,7 @@
 package io.legado.app.ui.book.read
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -12,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -172,6 +175,11 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             startAtBottom = false,
             initialChapterPos = ReadBook.durChapterPos,
         )
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                finishWithReadingResult()
+            }
+        })
 
         val currentLoader = NativeReadChapterLoader(currentBook)
         loader = currentLoader
@@ -297,6 +305,25 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
+    private fun finishWithReadingResult() {
+        if (isFinishing) return
+        val result = Intent()
+            .putExtra(EXTRA_CHAPTER_INDEX, currentIndex)
+            .putExtra(EXTRA_CHAPTER_POS, currentChapterPosition())
+        setResult(Activity.RESULT_OK, result)
+        finish()
+    }
+
+    private fun currentChapterPosition(): Int {
+        val total = bodyView.text?.length ?: 0
+        if (total == 0) return 0
+        val contentHeight = scrollView.getChildAt(0)?.height ?: 0
+        val maxScroll = (contentHeight - scrollView.height).coerceAtLeast(0)
+        if (maxScroll <= 0) return 0
+        val fraction = (scrollView.scrollY.toFloat() / maxScroll).coerceIn(0f, 1f)
+        return (fraction * total).toInt()
+    }
+
     private fun resolveTypeface(): Typeface {
         val configured = ReadBookConfig.textFont.trim()
         if (configured.isEmpty()) return Typeface.DEFAULT
@@ -342,4 +369,9 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             value.toFloat(),
             resources.displayMetrics,
         ).toInt()
+
+    companion object {
+        const val EXTRA_CHAPTER_INDEX = "native_reader_chapter_index"
+        const val EXTRA_CHAPTER_POS = "native_reader_chapter_pos"
+    }
 }
