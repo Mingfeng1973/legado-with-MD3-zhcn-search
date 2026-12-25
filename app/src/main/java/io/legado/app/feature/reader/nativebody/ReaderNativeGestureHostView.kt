@@ -11,7 +11,7 @@ import android.view.View
  * does not draw and has no accessibility role, so the host layout keeps page semantics.
  */
 internal class ReaderNativeGestureHostView(context: Context) : View(context) {
-    private var gestureHandler: ReaderNativeBodyGestureHandler? = null
+    private var gestureHandler: ((MotionEvent, Int, Int) -> Boolean)? = null
 
     init {
         isClickable = false
@@ -19,13 +19,13 @@ internal class ReaderNativeGestureHostView(context: Context) : View(context) {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    fun setGestureHandler(handler: ReaderNativeBodyGestureHandler?) {
+    fun setGestureHandler(handler: ((MotionEvent, Int, Int) -> Boolean)?) {
         gestureHandler = handler
         isClickable = handler != null
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val handler = gestureHandler ?: return super.onTouchEvent(event)
-        return handler.onTouchEvent(event, width, height)
+        return handler(event, width, height)
     }
 }
