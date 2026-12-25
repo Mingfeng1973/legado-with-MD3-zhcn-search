@@ -144,11 +144,12 @@ class CouiBottomSheetTest {
     @Test
     fun couiRoutesToItsOwnSheetBeforeTheM3Window() {
         val source = sourceOf(SHEET)
-        val guard = "if (composeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported())"
+        val guard =
+            "if (effectiveComposeEngine == ComposeEngine.Coui && ThemeResolver.isCouiSupported())"
         assertTrue("COUI 未分流到自己的面板", source.contains(guard))
         assertTrue(
             "分流必须发生在 M3 窗口之前",
-            source.indexOf(guard) in 1 until source.indexOf("when (composeEngine)"),
+            source.indexOf(guard) in 1 until source.indexOf("when (effectiveComposeEngine)"),
         )
         assertTrue(
             "COUI 面板必须来自 coui 库而不是 M3 的 ModalBottomSheet",

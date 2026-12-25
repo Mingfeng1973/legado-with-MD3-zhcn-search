@@ -117,7 +117,10 @@ class ReadBookDomainSplitBoundaryTest {
      * 行数只作粗棘轮：散落在 VM 的域内状态比总行数更能说明边界是否干净，各域另受
      * `域状态不回流进 ReadBookViewModel` 守卫约束。
      *
-     * 当前上限 2770：高亮规则支持白天/夜间两套颜色，`buildSheetConfig()` 投影表新增
+     * 当前上限 2782：注释窗样式/对照章节读取已摘入 [ReadAnnotationDelegate]，书籍目录授权与
+     * 目录选择已摘入 [BooksDirPermissionDelegate]；VM 只保留 UI 入口转发与 delegate 装配，
+     * 域实现不再回流。
+     * 回溯（上一档 2770）：高亮规则支持白天/夜间两套颜色，`buildSheetConfig()` 投影表新增
      * 规则弹层预览用的日/夜阅读底色两行（+2，派生值在
      * `ReadBookConfig.previewBackgroundColor`，一个字段一行没有逻辑可摘）与一行说明（+1）。
      * 回溯（上一档 2768）：朗读进度初值的快照捕获与身份组装已归还 `ReadAloudDelegate`，
@@ -181,14 +184,14 @@ class ReadBookDomainSplitBoundaryTest {
      * （TocViewModel 自持 flow）。
      */
     @Test
-    fun `ReadBookViewModel 不超过 2770 行`() {
+    fun `ReadBookViewModel 不超过 2782 行`() {
         val lineCount = mainSourceFile("io/legado/app/ui/book/read/ReadBookViewModel.kt")
             .readLines().size
         assertTrue(
-            "ReadBookViewModel 涨到了 $lineCount 行，超过上限 2770。\n" +
+            "ReadBookViewModel 涨到了 $lineCount 行，超过上限 2782。\n" +
                 "新功能请摘成 io/legado/app/ui/book/read/ 下的 XxxDelegate，" +
                 "并在本测试的 DOMAINS 里加一条边界。",
-            lineCount <= 2770,
+            lineCount <= 2782,
         )
     }
 
@@ -530,6 +533,33 @@ class ReadBookDomainSplitBoundaryTest {
                 stateTypes = listOf(
                     "isConfiguredFlow",
                     "useCase.ensureConfigured",
+                ),
+            ),
+            // 注释样式域无自持状态：颜色/字号/字重直接读设置仓库，对照章节正文经
+            // BookRepository 读取；靠 stateTypes 守这些读写不回流 VM。
+            DomainSplit(
+                name = "注释样式",
+                delegateFile = "io/legado/app/ui/book/read/ReadAnnotationDelegate.kt",
+                stateFields = emptySet(),
+                stateTypes = listOf(
+                    "annotationFabColorNight",
+                    "annotationPanelColorNight",
+                    "annotationTextColorNight",
+                    "annotationFontWeight.coerceIn",
+                    "annotationFontSize.takeIf",
+                    "ReadBookConfig.durConfig.menuAccentColor",
+                ),
+            ),
+            // 书籍目录授权域无自持 UI 状态：待恢复的目录重载动作随权限回调在
+            // delegate 内暂存；靠 stateTypes 守权限请求、URI 持久化不回流 VM。
+            DomainSplit(
+                name = "书籍目录授权",
+                delegateFile = "io/legado/app/ui/book/read/BooksDirPermissionDelegate.kt",
+                stateFields = emptySet(),
+                stateTypes = listOf(
+                    "pendingBooksDirReloadChapterList",
+                    "StorageAccessPermission.request",
+                    "defaultBookTreeUri = uri.toString()",
                 ),
             ),
         )

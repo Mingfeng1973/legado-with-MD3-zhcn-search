@@ -221,8 +221,9 @@ import kotlin.math.sin
 
 /** Compose Canvas reader surface. Gesture arbitration and transforms are independent of ReadView. */
 // 把手圆挂在行底部下方、顶端圆周与竖线末端相切；圆区域在拖动命中时视作竖线的延伸。
-private val SelectionHandleRadius = 7.dp
-private val SelectionHandleStrokeWidth = 2.dp
+private val SelectionHandleRadius = 10.dp
+private val SelectionHandleStrokeWidth = 3.dp
+private val SelectionHandleColor = Color(0xFF00BFFF)
 private const val SelectionHandleFadeOutMillis = 90
 private const val SelectionHandleFadeInMillis = 140
 
@@ -4047,7 +4048,7 @@ fun ReaderCanvasSurface(
         )
         textSelection?.let { selection ->
             val (start, end) = selectionHandleBounds(selection, pages)
-            val handleColor = selectionColor.copy(alpha = 1f)
+            val handleColor = SelectionHandleColor
             val screenDensity = LocalDensity.current.density
             val handleShadowPaint = remember(screenDensity) {
                 Paint().apply {
@@ -6657,7 +6658,7 @@ private fun SelectionMagnifierWindow(
             e.bounds.bottom >= pageTop - 8f && e.bounds.top <= pageBottom + 8f
         }
 
-        val gap = lineHeight * 4f // 四行字间距，避免被手指遮挡
+        val gap = lineHeight * 3.2f // 原为四行字间距，减少 20% 让放大镜更靠近手指
         val maxWinTop = (size.height - winH).coerceAtLeast(0f)
         val maxWinLeft = (size.width - winW).coerceAtLeast(0f)
         val winLeft: Float

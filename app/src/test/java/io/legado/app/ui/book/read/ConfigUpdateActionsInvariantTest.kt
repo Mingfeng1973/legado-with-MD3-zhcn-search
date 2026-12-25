@@ -130,6 +130,7 @@ class ConfigUpdateActionsInvariantTest {
             "ShowBrightnessView",
             "BrightnessVwPos",
             "BrightnessAuto",
+            "EdgeBrightnessGesture",
             "ReadSliderMode",
             "ProgressBarBehavior",
             // 手势 / 按键

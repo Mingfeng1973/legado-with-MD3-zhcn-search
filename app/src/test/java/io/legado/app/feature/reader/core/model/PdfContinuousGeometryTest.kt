@@ -341,7 +341,8 @@ class PdfContinuousGeometryTest {
         val up = PdfContinuousGeometry.prefetchCandidates(
             five, 1f, scroll, bounds, cached = emptySet(), extraPages = 2, direction = -1,
         )
-        assertEquals(0..4, down.first()..down.last())
+        assertEquals((0..4).toSet(), down.toSet())
+        assertEquals((0..4).toSet(), up.toSet())
         assertTrue(down.indexOf(4) < down.indexOf(1))
         assertTrue(up.indexOf(1) < up.indexOf(4))
         assertTrue(PdfContinuousGeometry.PREFETCH_EXTRA_PAGES >= 3)
