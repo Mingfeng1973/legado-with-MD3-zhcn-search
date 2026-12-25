@@ -180,8 +180,11 @@ import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.feature.reader.platform.ReaderBookmarkBadgeRenderer
 import io.legado.app.feature.reader.platform.ReaderPageDecorationDrawCache
 import io.legado.app.feature.reader.platform.ReaderTextBackgroundLoader
+import io.legado.app.feature.reader.platform.NativeFlingDriver
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -2461,7 +2464,8 @@ fun ReaderCanvasSurface(
                             val magnitude = FlingTuning.tunedSpeed(kotlin.math.abs(rawVelocity))
                             if (rawVelocity < 0f) -magnitude else magnitude
                         } else rawVelocity
-                        pageMotionJob = animationScope.launch {
+                        // 松手当前帧立即进入惯性初始化，不再让协程排队到下一帧。
+                        pageMotionJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             scrollMotionActive = true
                             try {
                                 var boundaryWindow: ReaderPageWindow? = null
@@ -2539,16 +2543,17 @@ fun ReaderCanvasSurface(
                                         Int.MIN_VALUE,
                                         Int.MAX_VALUE,
                                     )
-                                    var lastY = 0
-                                    while (scroller.computeScrollOffset()) {
-                                        val y = scroller.currY
-                                        val delta = (y - lastY).toFloat()
-                                        lastY = y
-                                        if (applyFlingDelta(delta)) {
-                                            scroller.abortAnimation()
-                                            break
-                                        }
-                                        withFrameNanos { }
+                                    val finished = CompletableDeferred<Unit>()
+                                    val driver = NativeFlingDriver(
+                                        scroller = scroller,
+                                        onFrame = { delta -> applyFlingDelta(delta) },
+                                        onFinished = { finished.complete(Unit) },
+                                    )
+                                    try {
+                                        driver.start()
+                                        finished.await()
+                                    } finally {
+                                        driver.cancel()
                                     }
                                 }
                             } catch (_: ReaderScrollBoundaryReached) {
