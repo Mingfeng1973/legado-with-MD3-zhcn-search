@@ -152,16 +152,22 @@ Page-window mechanics that must stay atomic:
 
 ## Native gesture ownership
 
-The continuous-scroll gesture arbiter now receives raw touches from
-`ReaderNativeBodyView.onTouchEvent`. `ReaderCanvasSurface` owns a remembered
-`ReaderNativeGestureRuntime`; DOWN starts a coroutine, later samples go through a
-`Channel`, and the coroutine converts them into `ReaderRawPointerChange` events used by
-the ported arbiter. `ReaderCanvasSurface` keeps one `pointerInput` for mounted page/curl
-modes, but it returns immediately in scroll mode so the body View is the only scroll
-gesture owner. Compose overlays above the body (reader menu dismiss layer, selection
-popup, sheets) keep their own touch interception. An Activity-level interceptor was
-tried and removed because exact coordinates and overlay hit-testing are safer at the
-body View.
+The continuous-scroll gesture arbiter receives raw touches from
+`ReaderNativeBodyView.onTouchEvent`. Paged/curl modes now mount a transparent
+`ReaderNativeGestureHostView` above the Compose page renderer and feed the same
+`ReaderNativeGestureRuntime` and `runReaderNativeGesture` path.
+`ReaderNativeGestureRouting` is the single owner decision: SCROLL always uses the body
+View; paged/curl modes use the transparent host in v125. The old Compose `pointerInput`
+remains temporarily as an emergency fallback behind the routing switch and returns
+immediately when native owns the mode. Do not remove that guard until all paged/curl
+modes have passed device verification.
+
+`ReaderCanvasSurface` owns the remembered runtime; DOWN starts a coroutine, later
+samples go through a `Channel`, and the coroutine converts them into
+`ReaderRawPointerChange` events used by the ported arbiter. Compose overlays above the
+gesture host (reader menu dismiss layer, selection popup, sheets) keep their own touch
+interception. An Activity-level interceptor was tried and removed because exact
+coordinates and overlay hit-testing are safer at the body/gesture host.
 
 Scroll-mode behaviours now routed through the native body (device verification checklist):
 
@@ -173,12 +179,14 @@ Scroll-mode behaviours now routed through the native body (device verification c
 - screen-edge brightness drag/cancel and HUD;
 - `onReaderInteraction`, `readerTouchActive`-dependent settle gates, accessibility
   scroll/turn semantics, and page-commit callbacks;
-- paged/curl modes continue to use the original Compose arbiter.
+- paged/curl taps, drags, selection, bookmark pull, brightness and page-turn branches
+  use the native gesture host by default in v125; the Compose loop is the emergency
+  fallback.
 
 Bookmark pull/toggle is paged/curl-only. `pullBookmark()` passes
 `pagedMode = mode != SCROLL`, and `PullBookmarkGesture` requires `pagedMode == true`;
-scroll mode did not enable it in v123 either. The paged/curl Compose arbiter keeps that
-behaviour.
+scroll mode did not enable it in v123 either. Both the native paged path and the
+Compose fallback keep that behaviour.
 
 The native path must still preserve the page-window/selection geometry and the paged
 modes. The remaining gate is device verification of the paged/curl checklist after the
@@ -188,12 +196,11 @@ v125 cleanup.
 
 - The scroll-only branch blocks were removed from the mounted Compose `pointerInput` in
   `ReaderCanvasSurface`: scroll drag/fling/resistance state and both `scrollDrag` event
-  bodies are gone. That loop now serves only paged/curl modes and still short-circuits at
-  `nativeScrollGestureActive`, so scroll mode cannot reclaim the gesture.
-- The native `runReaderNativeGesture` still contains its paged/curl branches because they
-  are the intended landing point for moving those modes to the native touch host. Do not
-  duplicate them in the paged migration; the old Compose loop is the piece to delete once
-  all paged modes are switched.
+  bodies are gone. That loop now serves only paged/curl modes and still short-circuits
+  when `ReaderNativeGestureRouting` assigns the mode to native touch.
+- The native `runReaderNativeGesture` retains its paged/curl branches; v125 routes paged
+  modes to them through `ReaderNativeGestureHostView`. After the paged/curl device
+  checklist passes, delete the Compose loop and the fallback switch.
 - `ReaderRawTouchTracker`/`ReaderNativeGestureRuntime` regression tests were added in
   `ReaderNativeGesturesTest` (multi-pointer lift, cancel, session handoff, new-DOWN
-  cancellation).
+  cancellation, native body/gesture host touch forwarding, and routing coverage).

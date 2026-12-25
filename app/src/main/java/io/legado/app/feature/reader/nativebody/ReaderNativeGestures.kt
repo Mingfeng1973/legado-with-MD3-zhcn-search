@@ -2,6 +2,7 @@ package io.legado.app.feature.reader.nativebody
 
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
+import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -199,4 +200,18 @@ internal class ReaderNativeGestureRuntime {
 
 internal fun interface ReaderNativeBodyGestureHandler {
     fun onTouchEvent(event: MotionEvent, width: Int, height: Int): Boolean
+}
+
+/**
+ * Single routing source for native versus Compose touch ownership.
+ *
+ * SCROLL always uses the native body. Paged/curl modes use the transparent native gesture
+ * host in v125; keep this switch available for an emergency fallback while paged/curl
+ * regression verification is still in progress.
+ */
+internal object ReaderNativeGestureRouting {
+    private const val PAGED_ENABLED = true
+
+    fun owns(mode: ReaderTransitionMode): Boolean =
+        mode == ReaderTransitionMode.SCROLL || PAGED_ENABLED
 }
