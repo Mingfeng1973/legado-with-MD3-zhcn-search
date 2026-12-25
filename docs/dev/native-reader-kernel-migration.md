@@ -122,3 +122,36 @@ Page-window mechanics that must stay atomic:
   updated the page indicator, and the original reader menu opened over it. Raw swipe/fling
   quality and selection are still pending, as is the debug rebuild after removing the
   prototype entry.
+- The standalone prototype reader entry and Activity were removed after the device test
+  showed its chip covering native text. `ReaderNativeGestureRouter` now provides the raw
+  Activity-level touch dispatch point; no gesture session is installed yet, so all
+  events still use the original Compose path until the complete scroll-mode arbiter is
+  ported.
+
+## Native gesture ownership
+
+The continuous-scroll gesture arbiter currently lives inside the Compose
+`awaitEachGesture` block in `ReaderCanvasSurface`. Replacing raw touch ownership means
+porting the whole scroll-mode arbiter; it cannot be split into per-gesture native
+handlers without double-consuming events. The raw dispatch point is
+`MainActivity.dispatchTouchEvent` → `ReaderNativeGestureRouter`; a session is registered
+only for the scroll-mode reader surface with no menu/sheet owning input.
+
+Scroll-mode behaviours that must be covered before enabling a native session:
+
+- tap zones, menu toggle, double-tap and element-click/long-press actions;
+- vertical drag, release velocity, OverScroller fling, chapter-boundary resistance/snap,
+  local/long page-window crossing and settle-time host commit;
+- selection lifecycle: long-press word start, start/end handle hit-testing and
+  dragging, magnifier, clearing, selection-menu anchor and cross-page extension;
+- bookmark pull/toggle and its returning hint;
+- screen-edge brightness drag/cancel and HUD;
+- `onReaderInteraction`, `readerTouchActive`, `readerTouchActive`-dependent settle
+  gates, accessibility scroll/turn semantics, and page-commit callbacks;
+- paged/curl modes must continue to use the original Compose arbiter until explicitly
+  migrated.
+
+The native session must consume a complete gesture once it claims it, deliver a cancel
+to Compose if it takes over mid-gesture, and keep the original page-window/selection
+geometry in sync. Do not remove the Compose pointer loop or switch the default until the
+full scroll-mode behaviour list passes device and regression tests.
