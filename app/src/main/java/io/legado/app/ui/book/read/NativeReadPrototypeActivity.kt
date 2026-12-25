@@ -6,15 +6,20 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Layout
+import android.text.TextUtils
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -44,6 +49,12 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
     private lateinit var overscrollLayout: ChapterOverscrollLayout
     private lateinit var bodyView: TextView
     private var titleView: TextView? = null
+    private lateinit var menuOverlay: FrameLayout
+    private var menuTitleView: TextView? = null
+    private var menuProgressView: TextView? = null
+    private var previousChapterButton: TextView? = null
+    private var nextChapterButton: TextView? = null
+    private lateinit var tapDetector: GestureDetector
     private var loader: NativeReadChapterLoader? = null
     private var chapters: List<BookChapter>? = null
     private var currentIndex = -1
@@ -168,7 +179,35 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             canPullPrevious = { canSwitch(-1) }
             onPullReleased = { direction -> requestChapterSwitch(direction) }
         }
-        setContentView(overscrollLayout)
+        tapDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (menuOverlay.visibility != View.VISIBLE) showMenu()
+                return true
+            }
+        })
+        scrollView.setOnTouchListener { _, event ->
+            tapDetector.onTouchEvent(event)
+            false
+        }
+        val root = FrameLayout(this).apply { setBackgroundColor(background) }
+        root.addView(
+            overscrollLayout,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        menuOverlay = buildMenuOverlay()
+        root.addView(
+            menuOverlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        setContentView(root)
 
         showChapter(
             initialChapter,
@@ -177,7 +216,11 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
         )
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                finishWithReadingResult()
+                if (menuOverlay.visibility == View.VISIBLE) {
+                    hideMenu()
+                } else {
+                    finishWithReadingResult()
+                }
             }
         })
 
@@ -189,6 +232,7 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
                 chapters = list
                 currentPosition = list.indexOfFirst { it.index == currentIndex }
                 prefetchNeighbors()
+                if (menuOverlay.visibility == View.VISIBLE) updateMenuInfo()
             }.onFailure {
                 toast("读取章节目录失败：${it.localizedMessage ?: "未知错误"}")
             }
@@ -244,23 +288,214 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
     }
 
     private fun requestChapterSwitch(direction: Int) {
+        if (currentPosition < 0) return
+        switchToChapterPosition(currentPosition + direction, startAtBottom = direction < 0)
+    }
+
+    private fun switchToChapterPosition(targetPosition: Int, startAtBottom: Boolean) {
         if (isFinishing || isDestroyed || pendingSwitchTarget != null) return
         val list = chapters ?: return
-        if (currentPosition < 0) return
-        val targetPosition = currentPosition + direction
         val targetChapter = list.getOrNull(targetPosition) ?: return
         pendingSwitchTarget = targetChapter.index
-        pendingSwitchDirection = direction
+        pendingSwitchDirection = if (startAtBottom) -1 else 0
         val cached = chapterCache[targetChapter.index]
         if (cached != null) {
             pendingSwitchTarget = null
             currentPosition = targetPosition
-            showChapter(cached, startAtBottom = direction < 0)
+            showChapter(cached, startAtBottom = startAtBottom)
             prefetchNeighbors()
             return
         }
-        toast(if (direction > 0) "正在加载下一章…" else "正在加载上一章…")
+        val message = when {
+            targetPosition == currentPosition - 1 -> "正在加载上一章…"
+            targetPosition == currentPosition + 1 -> "正在加载下一章…"
+            else -> "正在加载章节…"
+        }
+        toast(message)
         loadChapter(targetChapter)
+    }
+
+    private fun buildMenuOverlay(): FrameLayout {
+        val menuBackground = ReadBookConfig.resolvedMenuBgColor
+        val menuTextColor = ReadBookConfig.resolvedMenuTextColor
+        val menuAccentColor = ReadBookConfig.resolvedMenuAccentColor
+        val overlay = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.argb(88, 0, 0, 0))
+            isClickable = true
+            setOnClickListener { hideMenu() }
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(overlay) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            view.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(menuBackground)
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+        val title = TextView(this).apply {
+            setTextColor(menuTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextIsSelectable(false)
+        }
+        menuTitleView = title
+        topBar.addView(
+            title,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        val progress = TextView(this).apply {
+            setTextColor(menuTextColor)
+            alpha = 0.72f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextIsSelectable(false)
+        }
+        menuProgressView = progress
+        topBar.addView(
+            progress,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        overlay.addView(
+            topBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
+
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(menuBackground)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+        }
+        val previous = menuButton("上一章", menuAccentColor) {
+            hideMenu()
+            requestChapterSwitch(-1)
+        }
+        previousChapterButton = previous
+        val toc = menuButton("目录", menuAccentColor) { showToc() }
+        val next = menuButton("下一章", menuAccentColor) {
+            hideMenu()
+            requestChapterSwitch(1)
+        }
+        nextChapterButton = next
+        bottomBar.addView(
+            previous,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        bottomBar.addView(
+            toc,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        bottomBar.addView(
+            next,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        overlay.addView(
+            bottomBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
+        )
+        return overlay
+    }
+
+    private fun menuButton(label: String, color: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(0, dp(12), 0, dp(12))
+            setBackgroundColor(Color.TRANSPARENT)
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun showMenu() {
+        if (isFinishing || isDestroyed) return
+        updateMenuInfo()
+        menuOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hideMenu() {
+        if (::menuOverlay.isInitialized) {
+            menuOverlay.visibility = View.GONE
+        }
+    }
+
+    private fun updateMenuInfo() {
+        val chapterTitle = titleView?.text?.toString()?.trim().orEmpty()
+            .ifEmpty { chapterCache[currentIndex]?.title.orEmpty() }
+            .ifEmpty { ReadBook.book?.name.orEmpty() }
+        menuTitleView?.text = chapterTitle
+
+        val list = chapters
+        val chapterPart = if (list != null && currentPosition in list.indices) {
+            "第 ${currentPosition + 1}/${list.size} 章"
+        } else {
+            "章节目录加载中"
+        }
+        val total = bodyView.text?.length ?: 0
+        val percent = if (total > 0) {
+            (currentChapterPosition().toLong() * 100 / total).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        menuProgressView?.text = "$chapterPart · $percent%"
+
+        val ready = list != null && currentPosition >= 0 && pendingSwitchTarget == null
+        val hasPrevious = ready && currentPosition > 0
+        val hasNext = ready && currentPosition < (list?.lastIndex ?: -1)
+        previousChapterButton?.apply {
+            isEnabled = hasPrevious
+            alpha = if (hasPrevious) 1f else 0.35f
+        }
+        nextChapterButton?.apply {
+            isEnabled = hasNext
+            alpha = if (hasNext) 1f else 0.35f
+        }
+    }
+
+    private fun showToc() {
+        val list = chapters
+        if (list == null) {
+            toast("章节目录还在加载")
+            return
+        }
+        if (list.isEmpty()) {
+            toast("没有章节")
+            return
+        }
+        hideMenu()
+        val labels = Array<CharSequence>(list.size) { position ->
+            val chapter = list[position]
+            val marker = if (chapter.index == currentIndex) "▶ " else "　"
+            marker + chapter.title
+        }
+        AlertDialog.Builder(this)
+            .setTitle("目录")
+            .setItems(labels) { _, which ->
+                switchToChapterPosition(which, startAtBottom = false)
+            }
+            .setNegativeButton("取消") { _, _ -> }
+            .show()
     }
 
     private fun prefetchNeighbors() {
