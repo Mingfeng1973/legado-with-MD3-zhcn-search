@@ -143,9 +143,12 @@ Page-window mechanics that must stay atomic:
   and curl modes keep the original Compose arbiter. The unused Activity
   `ReaderNativeGestureRouter`/dispatch hook were removed. Debug-12 opened the original
   reader with the native body; a real coordinate tap opened the reader menu and the
-  Compose close button closed it. Raw swipe/fling, long-press selection, handle drag,
-  bookmark and brightness still need manual device verification because the phone-control
-  tool refuses coordinate swipe/long-press injection in the reader.
+  Compose close button closed it. The user then manually confirmed on debug-12 that
+  slow drag/fling inertia, long-press selection with handles/magnifier, reader menu
+  taps/outside-dismiss, bookmark pull and edge-brightness gestures all work. The
+  phone-control tool still refuses coordinate swipe/long-press injection, so these were
+  manual device checks. A follow-up cleanup (Activity raw-touch hook removal and
+  host-dispose gesture cancellation) passed compile-only run 51810235212.
 
 ## Native gesture ownership
 
