@@ -1049,6 +1049,7 @@ fun MainActivity.mainEntryProvider(
                 },
                 animatedVisibilityScope = LocalNavAnimatedContentScope.current,
                 sharedCoverKey = route.sharedCoverKey,
+                readAloud = route.readAloud,
                 isTopRoute = (backStack.lastOrNull() as? MainRouteReadBook)?.let {
                     route.bookUrl == null || it.bookUrl == route.bookUrl
                 } ?: false,
