@@ -42,10 +42,10 @@ internal class ReaderNativeBodyView(
     context: Context,
     private val drawCache: ScrollPageDrawCache = ScrollPageDrawCache(28),
 ) : View(context) {
-    private var renderPages: List<ReaderPage> = emptyList()
-    private var currentPageTopOffsetPx = 0f
     private var scrollOffsetPx = 0f
-    private var pageWindow: ReaderPageWindow? = null
+    private var pagesProvider: (() -> List<ReaderPage>)? = null
+    private var currentPageTopOffsetProvider: (() -> Float)? = null
+    private var pageWindowProvider: (() -> ReaderPageWindow?)? = null
     private var activeSelection: ReaderSelection? = null
     private var selectionPreviewStyle: TextProcessStyle? = null
     private var palette: ReaderNativeBodyPalette? = null
@@ -57,14 +57,14 @@ internal class ReaderNativeBodyView(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    fun setPageLayout(
-        pages: List<ReaderPage>,
-        currentPageTopOffsetPx: Float,
-        window: ReaderPageWindow?,
+    fun setPageLayoutProviders(
+        pagesProvider: () -> List<ReaderPage>,
+        currentPageTopOffsetProvider: () -> Float,
+        pageWindowProvider: () -> ReaderPageWindow?,
     ) {
-        renderPages = pages
-        this.currentPageTopOffsetPx = currentPageTopOffsetPx
-        pageWindow = window
+        this.pagesProvider = pagesProvider
+        this.currentPageTopOffsetProvider = currentPageTopOffsetProvider
+        this.pageWindowProvider = pageWindowProvider
         invalidate()
     }
 
@@ -99,6 +99,9 @@ internal class ReaderNativeBodyView(
         if (width <= 0 || height <= 0) return
         val currentPalette = palette ?: return
         val viewportHeight = height.toFloat()
+        val renderPages = pagesProvider?.invoke().orEmpty()
+        val currentPageTopOffsetPx = currentPageTopOffsetProvider?.invoke() ?: 0f
+        val pageWindow = pageWindowProvider?.invoke()
         val placements = if (renderPages.isNotEmpty()) {
             ReaderNativeRenderPlan.placements(
                 renderPages = renderPages,
