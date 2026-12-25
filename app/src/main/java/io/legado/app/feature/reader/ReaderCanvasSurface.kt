@@ -180,6 +180,7 @@ import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.feature.reader.platform.ReaderBookmarkBadgeRenderer
 import io.legado.app.feature.reader.platform.ReaderPageDecorationDrawCache
 import io.legado.app.feature.reader.platform.ReaderTextBackgroundLoader
+import io.legado.app.feature.reader.platform.ReaderScrollTrace
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -214,6 +215,12 @@ private const val SelectionHandleFadeInMillis = 140
  * 无上限等待会让本次翻页的偏移动画永远不开始。
  */
 private const val MAX_GOOGLE_CURL_READY_WAIT_FRAMES = 30
+
+/**
+ * v117 诊断版临时开关：新内核滚动期间不提交宿主页窗口、不刷新页码/固定层，
+ * 用于隔离“慢滑松手后抖动是否由停稳提交/重组触发”。定位后必须恢复 false 并移除。
+ */
+private const val DiagnosticDisableLongScrollCommit = true
 
 @Composable
 fun ReaderCanvasSurface(
@@ -332,6 +339,19 @@ fun ReaderCanvasSurface(
         return longScrollWindow.peek(pageId, direction)
     }
     val current = pages.current ?: return
+    LaunchedEffect(Unit) {
+        ReaderScrollTrace.beginSession(
+            "kernel=${longScrollKernelActive()} hostPage=${current.id} " +
+                "disableCommit=$DiagnosticDisableLongScrollCommit " +
+                "tuning=${FlingTuning.enabled} gain=${FlingTuning.gain} " +
+                "min=${FlingTuning.minSpeed} max=${FlingTuning.maxSpeed} " +
+                "decay=${FlingTuning.decayMode} friction=${FlingTuning.frictionMultiplier} " +
+                "threshold=${FlingTuning.absVelocityThreshold}",
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose { ReaderScrollTrace.endSession() }
+    }
     // 下一章首页若已在窗口里，提前录一张快照；跨章落到它时用来盖住新窗口的首帧重录。
     val nextChapterSnapshotPage = remember(pages) {
         val currentChapter = pages.current?.id?.chapterIndex
@@ -568,7 +588,9 @@ fun ReaderCanvasSurface(
                 localScrollWindow == null,
             )
         }.collectLatest { (page, motionActive, noLocalWindow) ->
-            if (page != null && !motionActive &&
+            val holdForDiagnostic =
+                DiagnosticDisableLongScrollCommit && longScrollKernelActive()
+            if (page != null && !motionActive && !holdForDiagnostic &&
                 (!longScrollKernelActive() || noLocalWindow)
             ) {
                 // 松手瞬间拖动状态先结束、fling 的任务可能后一帧才把
@@ -576,8 +598,10 @@ fun ReaderCanvasSurface(
                 // 刚好在“拖动→惯性”的缝里刷新一次。
                 delay(32)
                 if (!scrollMotionActive && !scrollDragActive && !readerTouchActive &&
+                    !holdForDiagnostic &&
                     (!longScrollKernelActive() || localScrollWindow == null)
                 ) {
+                    ReaderScrollTrace.event("CHROME_UPDATE", "page=${page.id}")
                     fixedPageChrome = page
                 }
             }
@@ -589,6 +613,11 @@ fun ReaderCanvasSurface(
                 (scrollMotionActive || scrollDragActive || readerTouchActive)
         }.collectLatest { (localId, motionActive) ->
             if (localId != null && !motionActive) {
+                ReaderScrollTrace.event(
+                    "IDLE_WAIT",
+                    "local=$localId kernel=${longScrollKernelActive()} " +
+                        "delay=${if (longScrollKernelActive()) 150 else 32}",
+                )
                 // 快速换向时常见“手指离开→再按下”的极短空隙；新内核在旧 32ms 停稳判定下
                 // 会提前提交页窗口，反而把换向打断。延长到 150ms，真正停稳后再同步页码。
                 delay(if (longScrollKernelActive()) 150L else 32L)
@@ -601,7 +630,15 @@ fun ReaderCanvasSurface(
                         pendingPageBase,
                         pendingPageWindow,
                     )
-                    if (hostWindow.current?.id == localId) {
+                    val holdForDiagnostic =
+                        DiagnosticDisableLongScrollCommit && longScrollKernelActive()
+                    if (holdForDiagnostic) {
+                        ReaderScrollTrace.event(
+                            "STOP_HOLD",
+                            "local=$localId host=${hostWindow.current?.id}",
+                        )
+                    } else if (hostWindow.current?.id == localId) {
+                        ReaderScrollTrace.event("LOCAL_CLEAR_SAME", "local=$localId")
                         localScrollWindow = null
                     } else {
                         val committed = if (longScrollKernelActive()) {
@@ -609,6 +646,11 @@ fun ReaderCanvasSurface(
                         } else {
                             latestCommitScrollPage(localId)
                         }
+                        ReaderScrollTrace.event(
+                            "LOCAL_COMMIT",
+                            "local=$localId host=${hostWindow.current?.id} " +
+                                "committed=${committed?.current?.id}",
+                        )
                         if (committed != null) {
                             pendingPageBase = latestHostPages
                             pendingPageWindow = committed
@@ -927,6 +969,10 @@ fun ReaderCanvasSurface(
             // 再走原来的宿主跨页流程。
             val localNext = peekLocalScrollWindow(localCurrentId, direction)
             if (localNext != null) {
+                ReaderScrollTrace.event(
+                    "LOCAL_WINDOW",
+                    "current=${localNext.current?.id} crossing=$direction",
+                )
                 localScrollWindow = localNext
                 scrollOffset = result.offsetPx
                 return
@@ -944,6 +990,10 @@ fun ReaderCanvasSurface(
             // 第一次跨页时才进入本地窗口；只处理真实同章页，加载页/章边界仍走宿主。
             val localNext = peekLocalScrollWindow(localCurrentId, direction)
             if (localNext != null) {
+                ReaderScrollTrace.event(
+                    "LOCAL_WINDOW",
+                    "current=${localNext.current?.id} crossing=$direction",
+                )
                 localScrollWindow = localNext
                 scrollOffset = result.offsetPx
                 return
@@ -972,6 +1022,11 @@ fun ReaderCanvasSurface(
         if (localScrollWindow != null) {
             // 章边界由宿主换章；占位/加载页交还给宿主处理，普通页继续沿用本地窗口。
             localScrollWindow = newWindow.takeUnless { it.current?.isPlaceholder == true }
+            ReaderScrollTrace.event(
+                "LOCAL_FALLBACK",
+                "current=${newWindow.current?.id} crossing=$direction " +
+                    "placeholder=${newWindow.current?.isPlaceholder}",
+            )
         } else {
             scrollOwnCrossing = true
             pendingPageBase = latestHostPages
@@ -1630,6 +1685,7 @@ fun ReaderCanvasSurface(
                 try {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 readerTouchActive = true
+                ReaderScrollTrace.event("TOUCH_DOWN", "page=${current.id}")
                 latestReaderInteraction()
                 // 章节滑入/章边界回弹被新手势打断时，直接落定到目标偏移，避免停在半截。
                 if (chapterSnapActive) {
@@ -2461,6 +2517,19 @@ fun ReaderCanvasSurface(
                             val magnitude = FlingTuning.tunedSpeed(kotlin.math.abs(rawVelocity))
                             if (rawVelocity < 0f) -magnitude else magnitude
                         } else rawVelocity
+                        if (released) {
+                            ReaderScrollTrace.event(
+                                "RELEASE",
+                                "raw=$rawVelocity velocity=$velocity " +
+                                    "kernel=${longScrollKernelActive()} " +
+                                    "tuning=${FlingTuning.enabled}",
+                            )
+                        }
+                        ReaderScrollTrace.event(
+                            "FLING_START",
+                            "velocity=$velocity kernel=${longScrollKernelActive()} " +
+                                "tuning=${FlingTuning.enabled} offset=$scrollOffset",
+                        )
                         pageMotionJob = animationScope.launch {
                             scrollMotionActive = true
                             try {
@@ -2512,7 +2581,14 @@ fun ReaderCanvasSurface(
                                         canTurnPrevious,
                                         canTurnNext,
                                     )
+                                    val beforeApply = scrollOffset
                                     applyScrollResult(result, window)
+                                    ReaderScrollTrace.event(
+                                        "FLING_DELTA",
+                                        "before=$beforeApply after=$scrollOffset " +
+                                            "delta=$delta page=${page.id} " +
+                                            "hit=${result.hitBoundary}",
+                                    )
                                     return result.hitBoundary
                                 }
                                 if (tuningEnabled && !longScrollKernelActive()) {
@@ -2555,6 +2631,11 @@ fun ReaderCanvasSurface(
                                 // Reaching the first/last content boundary ends the fling immediately.
                                 // 旧 View 的 ScrollPageDelegate 同样只是停住，不弹提示。
                             } finally {
+                                ReaderScrollTrace.event(
+                                    "FLING_END",
+                                    "offset=$scrollOffset " +
+                                        "local=${localScrollWindow?.current?.id}",
+                                )
                                 scrollMotionActive = false
                             }
                         }
@@ -2620,6 +2701,11 @@ fun ReaderCanvasSurface(
                     )
                 }
                 } finally {
+                    ReaderScrollTrace.event(
+                        "TOUCH_END",
+                        "local=${localScrollWindow?.current?.id} " +
+                            "motion=$scrollMotionActive drag=$scrollDragActive",
+                    )
                     readerTouchActive = false
                     scrollDragActive = false
                 }
@@ -3502,6 +3588,10 @@ private fun ScrollPageStack(
     ) {
         {
             redrawSignal.value
+            ReaderScrollTrace.event(
+                "DRAW",
+                "offset=${offsetYState.floatValue} page=${latestWindowProvider().current?.id}",
+            )
             val imagesForDraw = pageImages
             val activeSelection = latestSelectionProviderState.value.invoke()
             val translationY = offsetYState.floatValue - renderCurrentTopOffsetState.value
