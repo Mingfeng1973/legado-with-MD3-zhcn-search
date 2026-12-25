@@ -4,7 +4,6 @@ import android.app.Application
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
-import io.legado.app.feature.reader.core.transition.ReaderTransitionMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -225,40 +224,6 @@ class ReaderNativeGesturesTest {
         assertEquals(1080, receivedWidth)
         assertEquals(1920, receivedHeight)
         assertEquals(listOf(MotionEvent.ACTION_DOWN), actions)
-
-        view.setGestureHandler(null)
-        val ignored = motionEvent(
-            action = MotionEvent.ACTION_DOWN,
-            time = 200L,
-            points = listOf(0 to Offset(10f, 20f)),
-        )
-        assertFalse(view.onTouchEvent(ignored))
-        ignored.recycle()
-    }
-
-    @Test
-    fun `paged gesture host forwards touches and routing covers every reader mode`() {
-        assertTrue(ReaderTransitionMode.entries.all(ReaderNativeGestureRouting::owns))
-
-        val view = ReaderNativeGestureHostView(RuntimeEnvironment.getApplication())
-        view.layout(0, 0, 1080, 1920)
-        var receivedWidth = -1
-        var receivedHeight = -1
-        view.setGestureHandler { _, width, height ->
-            receivedWidth = width
-            receivedHeight = height
-            true
-        }
-
-        val down = motionEvent(
-            action = MotionEvent.ACTION_DOWN,
-            time = 100L,
-            points = listOf(0 to Offset(10f, 20f)),
-        )
-        assertTrue(view.onTouchEvent(down))
-        down.recycle()
-        assertEquals(1080, receivedWidth)
-        assertEquals(1920, receivedHeight)
 
         view.setGestureHandler(null)
         val ignored = motionEvent(

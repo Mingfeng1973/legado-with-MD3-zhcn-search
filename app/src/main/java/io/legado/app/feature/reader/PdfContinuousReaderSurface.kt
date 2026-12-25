@@ -2,21 +2,12 @@ package io.legado.app.feature.reader
 
 import android.graphics.Bitmap
 import android.graphics.RectF
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.rememberSplineBasedDecay
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -32,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,20 +40,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
 import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.feature.reader.core.gesture.ReaderEdgeBrightness
@@ -71,24 +58,28 @@ import io.legado.app.feature.reader.core.model.FlingTuning
 import io.legado.app.feature.reader.core.model.PdfContinuousGeometry
 import io.legado.app.feature.reader.core.transition.ReaderAutoPagePolicy
 import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
+import io.legado.app.feature.reader.nativebody.ReaderNativeBodyGestureHandler
+import io.legado.app.feature.reader.nativebody.ReaderNativeGestureRuntime
+import io.legado.app.feature.reader.nativebody.ReaderNativePdfBodyView
+import io.legado.app.feature.reader.nativebody.ReaderNativePdfBridge
+import io.legado.app.feature.reader.nativebody.ReaderNativePdfGestureController
+import io.legado.app.feature.reader.nativebody.ReaderNativePdfGestureHost
+import io.legado.app.feature.reader.nativebody.ReaderNativePdfTile
 import io.legado.app.model.localBook.PdfPageRenderer
 import io.legado.app.ui.widget.components.text.AppText
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private const val LONG_PRESS_TIMEOUT_MS = 600L
-private const val TAP_SLOP_PX = 12f
-private const val DOUBLE_TAP_INTERVAL_MS = 320L
 private const val BASE_RENDER_SCALE = 1f
 private const val PREVIEW_RENDER_SCALE = 0.5f
 private const val QUICK_RENDER_SCALE = 0.25f
@@ -117,19 +108,13 @@ private val HorizontalLockButtonEnd = 12.dp
 private val HorizontalLockButtonBottom = 84.dp
 private val HorizontalLockButtonBottomExpanded = 360.dp
 
-private data class ContinuousPdfTile(
-    val bitmap: Bitmap,
-    val pageIndex: Int,
-    val region: Rect,
-    val widthPx: Float,
-)
-
 /**
- * 连续 PDF 阅读画布（第一阶段）。
+ * 连续 PDF 阅读宿主。
  *
  * 整份文档按统一页宽纵向堆叠为一列，缩放和横向/纵向滚动共享同一组状态，
  * 跨页没有翻页动画。触摸期间只变换已有位图；页面基础位图和放大后的局部
  * 细节块由 [PdfPageRenderer] 在 IO 线程异步渲染，渲染完成前绝不阻塞手势。
+ * 位图绘制与原始触摸由原生 View 承担，本函数只保留 Compose 宿主、缓存调度和浮层。
  *
  * @param pageIndex 宿主阅读位置对应的 PDF 页；外部跳页/进度变化时用于定位。
  * @param onPageChanged 视口中心页变化时回调，用于同步进度和页码。
@@ -170,7 +155,7 @@ fun PdfContinuousReaderSurface(
     var aspects by remember(book.bookUrl) { mutableStateOf(FloatArray(0)) }
     var pageSizes by remember(book.bookUrl) { mutableStateOf<Array<PdfPageRenderer.SizeF?>>(emptyArray()) }
     var renderTick by remember(book.bookUrl) { mutableIntStateOf(0) }
-    var baseTick by remember(book.bookUrl) { mutableIntStateOf(0) }
+    var hasDrawableContent by remember(book.bookUrl) { mutableStateOf(false) }
 
     val safeBounds = remember(
         viewport,
@@ -221,8 +206,8 @@ fun PdfContinuousReaderSurface(
     } else {
         HorizontalLockButtonBottom
     }
-    // Pixels for the lock button. Computed in composition so the pointerInput block can
-    // exclude its hit area without reading LocalDensity from a non-composable scope.
+    // Pixels for the lock button. The native controller still consults this hit area as
+    // a fallback while the Compose lock button above the View normally intercepts first.
     val lockButtonDensity = LocalDensity.current
     val lockButtonSizePx = with(lockButtonDensity) { HorizontalLockButtonSize.toPx() }
     val lockButtonEndPx = with(lockButtonDensity) { HorizontalLockButtonEnd.toPx() }
@@ -230,7 +215,7 @@ fun PdfContinuousReaderSurface(
     val latestLockButtonSizePx = rememberUpdatedState(lockButtonSizePx)
     val latestLockButtonEndPx = rememberUpdatedState(lockButtonEndPx)
     val latestLockButtonBottomPx = rememberUpdatedState(lockButtonBottomPx)
-    val latestViewport = rememberUpdatedState(viewport)
+    val nativePdfBridge = remember(book.bookUrl) { ReaderNativePdfBridge() }
     val baseCacheBudgetBytes = remember(book.bookUrl) {
         // Keep enough full-width pages to cover the visible range plus several prefetched
         // pages, without taking a fixed large share of a small device heap.
@@ -239,7 +224,7 @@ fun PdfContinuousReaderSurface(
             MAX_BASE_CACHE_BUDGET_BYTES,
         )
     }
-    var detailTile by remember(book.bookUrl) { mutableStateOf<ContinuousPdfTile?>(null) }
+    var detailTile by remember(book.bookUrl) { mutableStateOf<ReaderNativePdfTile?>(null) }
     // Declared before the measurement/rendering workers and the host-anchor effect so
     // they can consult whether the reader is currently moving.
     val animationScope = rememberCoroutineScope()
@@ -250,6 +235,8 @@ fun PdfContinuousReaderSurface(
     val edgeBrightnessSlopPx = with(edgeBrightnessDensity) { 20.dp.toPx() }
     val edgeBrightnessHud = remember { mutableStateOf<Int?>(null) }
     val latestEdgeBrightnessEnabled = rememberUpdatedState(edgeBrightnessEnabled)
+    val latestEdgeBrightnessWidthPx = rememberUpdatedState(edgeBrightnessWidthPx)
+    val latestEdgeBrightnessSlopPx = rememberUpdatedState(edgeBrightnessSlopPx)
     val latestBrightnessStart = rememberUpdatedState(onBrightnessStart)
     val latestBrightnessPreview = rememberUpdatedState(onBrightnessPreview)
     val latestBrightnessCommit = rememberUpdatedState(onBrightnessCommit)
@@ -433,6 +420,7 @@ fun PdfContinuousReaderSurface(
             bounds = safeBounds,
             preservedScrollX = centeredX,
         )
+        nativePdfBridge.invalidate()
         anchorReady = true
         externalAnchor = null
         renderTick++
@@ -441,7 +429,11 @@ fun PdfContinuousReaderSurface(
     // pinch frame (snapshotFlow observes state outside composition).
     LaunchedEffect(safeBounds, layout) {
         snapshotFlow { zoom }.collect { z ->
-            scroll = PdfContinuousGeometry.clampScroll(scroll, layout, z, safeBounds)
+            val clamped = PdfContinuousGeometry.clampScroll(scroll, layout, z, safeBounds)
+            if (clamped != scroll) {
+                scroll = clamped
+                nativePdfBridge.invalidate()
+            }
         }
     }
     // Also restart when the page layout becomes available. A host may report a real
@@ -491,7 +483,7 @@ fun PdfContinuousReaderSurface(
         }
         pendingHostAnchor = target
         // Let the host window settle before treating its page as a jump. A gesture
-        // cancels pendingHostAnchor (pointer down); pageIndex changes restart the effect.
+        // cancels pendingHostAnchor when a gesture starts; pageIndex changes restart the effect.
         while (currentCoroutineContext().isActive && pendingHostAnchor == target) {
             delay(HOST_ANCHOR_SETTLE_MS)
             if (pendingHostAnchor != target) break
@@ -556,6 +548,7 @@ fun PdfContinuousReaderSurface(
                 bounds = bounds,
                 preservedScrollX = scroll.x,
             )
+            nativePdfBridge.invalidate()
         }
         // Mark this aspects array as already compensated so the layout effect below does
         // not anchor a second time using the updated scroll.
@@ -616,6 +609,7 @@ fun PdfContinuousReaderSurface(
             bounds = safeBounds,
             preservedScrollX = centeredX,
         )
+        nativePdfBridge.invalidate()
         renderTick++
     }
 
@@ -627,77 +621,152 @@ fun PdfContinuousReaderSurface(
         motionJob.value?.cancel()
     }
 
-    // Click / key / auto-reader page turns slide the same continuous canvas one page at a
-    // time instead of going through the host page-table swap (which remounts and jumps).
-    fun smoothScrollToPage(targetPage: Int) {
-        if (layout.pageCount <= 0) return
-        val from = scroll
-        val target = targetPage.coerceIn(0, layout.pageCount - 1)
-        val to = PdfContinuousGeometry.scrollForVerticalAnchor(
-            anchor = PdfContinuousGeometry.VerticalAnchor(target, 0f),
-            screenY = safeBounds.top,
-            layout = layout,
-            zoom = zoom,
-            bounds = safeBounds,
-            preservedScrollX = scroll.x,
+    // Fling parameters change from the tuning panel; the native gesture controller reads
+    // the latest spec for every new fling instead of capturing the value from composition.
+    val tuningDecayMode = FlingTuning.decayMode
+    val tuningFriction = FlingTuning.frictionMultiplier
+    val tuningThreshold = FlingTuning.absVelocityThreshold
+    val exponentialSpec = remember(tuningFriction, tuningThreshold) {
+        exponentialDecay<Float>(
+            frictionMultiplier = tuningFriction,
+            absVelocityThreshold = tuningThreshold,
         )
-        if (to == from) return
-        motionJob.value?.cancel()
-        motionJob.value = animationScope.launch {
-            try {
-                animate(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                ) { fraction, _ ->
-                    scroll = Offset(
-                        from.x + (to.x - from.x) * fraction,
-                        from.y + (to.y - from.y) * fraction,
-                    )
-                }
-            } finally {
+    }
+    val splineSpec = rememberSplineBasedDecay<Float>()
+    val pdfFlingDecay: DecayAnimationSpec<Float> = if (
+        tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL
+    ) {
+        exponentialSpec
+    } else {
+        splineSpec
+    }
+    val latestPdfFlingDecay = rememberUpdatedState(pdfFlingDecay)
+
+    // The native View owns drawing and raw touch. Compose still owns the document,
+    // progress, caches, floating chrome and all reader integration callbacks.
+    val pdfGestureController = remember(book.bookUrl) {
+        val host = object : ReaderNativePdfGestureHost {
+            override val scope: CoroutineScope = animationScope
+
+            override fun currentLayout() = latestGestureLayout.value
+            override fun currentBounds() = latestGestureBounds.value
+            override fun currentZoom() = zoom
+            override fun currentScroll() = scroll
+            override fun applyViewport(nextZoom: Float, nextScroll: Offset) {
+                zoom = nextZoom
+                scroll = nextScroll
+                nativePdfBridge.invalidate()
+            }
+
+            override fun isHorizontalPanLocked() = horizontalPanLocked
+            override fun currentMotionJob() = motionJob.value
+            override fun updateMotionJob(job: kotlinx.coroutines.Job?) {
+                motionJob.value = job
+            }
+
+            override fun decay() = latestPdfFlingDecay.value
+            override fun isEdgeBrightnessEnabled() = latestEdgeBrightnessEnabled.value
+            override fun edgeBrightnessWidthPx() = latestEdgeBrightnessWidthPx.value
+            override fun edgeBrightnessSlopPx() = latestEdgeBrightnessSlopPx.value
+            override fun startEdgeBrightness() = latestBrightnessStart.value()
+            override fun previewBrightness(value: Int) = latestBrightnessPreview.value(value)
+            override fun commitBrightness(value: Int) = latestBrightnessCommit.value(value)
+            override fun cancelBrightness(value: Int) = latestBrightnessCancel.value(value)
+            override fun setEdgeBrightnessHud(value: Int?) {
+                edgeBrightnessHud.value = value
+            }
+            override fun setScrollingDirection(direction: Int) {
+                scrollingDirection = direction
+            }
+
+            override fun tapActionGrid() = latestTapActionGrid.value
+            override fun onOtherTapAction(action: ReaderTapAction) {
+                latestOnTapAction.value(action)
+            }
+            override fun onLongPress(pageIndex: Int, offset: Offset) {
+                latestOnLongPress.value(pageIndex, offset)
+            }
+            override fun onInteraction() = latestOnInteraction.value()
+            override fun onPageBoundary(direction: ReaderTurnDirection) {
+                latestOnPageBoundary.value(direction)
+            }
+            override fun onSettled() {
                 renderTick++
+            }
+            override fun setUserInteracting(active: Boolean) {
+                userInteracting = active
+            }
+            override fun onGestureStarted() {
+                pendingHostAnchor = null
+            }
+            override fun isLockButtonHit(x: Float, y: Float, width: Int, height: Int): Boolean {
+                val buttonSizePx = latestLockButtonSizePx.value
+                val buttonEndPx = latestLockButtonEndPx.value
+                val buttonBottomPx = latestLockButtonBottomPx.value
+                val buttonRight = width - buttonEndPx
+                val buttonLeft = buttonRight - buttonSizePx
+                val buttonBottom = height - buttonBottomPx
+                val buttonTop = buttonBottom - buttonSizePx
+                return x in buttonLeft..buttonRight && y in buttonTop..buttonBottom
+            }
+        }
+        ReaderNativePdfGestureController(host)
+    }
+    val pdfGestureRuntime = remember(book.bookUrl) { ReaderNativeGestureRuntime() }
+    val pdfGestureHandler = remember(book.bookUrl, pdfGestureController, pdfGestureRuntime) {
+        ReaderNativeBodyGestureHandler { event, width, height ->
+            pdfGestureRuntime.onTouchEvent(
+                event = event,
+                width = width,
+                height = height,
+                scope = animationScope,
+            ) { downEvent, events, downWidth, downHeight ->
+                pdfGestureController.runGesture(
+                    downEvent = downEvent,
+                    events = events,
+                    width = downWidth,
+                    height = downHeight,
+                )
             }
         }
     }
-    fun currentPageForMotion(): Int =
-        PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds) ?: 0
-    fun turnPageInCanvas(direction: ReaderTurnDirection) {
-        val current = currentPageForMotion()
-        val target = if (direction == ReaderTurnDirection.NEXT) current + 1 else current - 1
-        if (target !in 0 until layout.pageCount) {
-            latestOnPageBoundary(direction)
-            return
+    DisposableEffect(pdfGestureRuntime, pdfGestureController) {
+        onDispose {
+            pdfGestureRuntime.cancel()
+            pdfGestureController.close()
         }
-        smoothScrollToPage(target)
     }
-    val latestTurnPage = rememberUpdatedState<(ReaderTurnDirection) -> Unit> { direction ->
-        turnPageInCanvas(direction)
-    }
-    LaunchedEffect(externalPageTurns) {
-        externalPageTurns?.collect { direction -> latestTurnPage.value(direction) }
+
+    LaunchedEffect(externalPageTurns, pdfGestureController) {
+        externalPageTurns?.collect { direction ->
+            pdfGestureController.turnPage(direction)
+        }
     }
 
     // Automatic page turns follow the host's existing reader policy. While zoomed the page
     // stays still so the enlarged area can be read; the menu can stop auto read at any time.
-    // derivedStateOf reads scroll/zoom only when the auto-reader loop asks; using
-    // rememberUpdatedState(zoom/scroll) here would subscribe composition to every frame.
+    // derivedStateOf reads zoom only when the auto-reader loop asks; using
+    // rememberUpdatedState here would subscribe composition to every frame.
     val autoZoom = remember { derivedStateOf { zoom } }
-    val autoScroll = remember { derivedStateOf { scroll } }
-    LaunchedEffect(autoPageActive, autoPagePaused, autoReadSpeedSeconds, layout, safeBounds) {
+    LaunchedEffect(
+        autoPageActive,
+        autoPagePaused,
+        autoReadSpeedSeconds,
+        layout,
+        safeBounds,
+        pdfGestureController,
+    ) {
         if (!autoPageActive || autoPagePaused) return@LaunchedEffect
         val duration = ReaderAutoPagePolicy.pageDurationMillis(autoReadSpeedSeconds)
         while (true) {
             delay(duration)
-            val current = PdfContinuousGeometry.currentPage(
-                layout, autoZoom.value, autoScroll.value, safeBounds,
-            ) ?: continue
+            val current = pdfGestureController.currentPageOrNull() ?: continue
             if (autoZoom.value > 1f + 0.02f) continue
             if (current >= layout.pageCount - 1 || !latestCanAutoPageTurn()) {
                 latestAutoPageStop()
                 break
             }
-            smoothScrollToPage(current + 1)
+            pdfGestureController.smoothScrollToPage(current + 1)
         }
     }
 
@@ -723,7 +792,8 @@ fun PdfContinuousReaderSurface(
             detailTile?.bitmap?.let { runCatching { it.recycle() } }
             detailTile = null
             cacheWidthPx = safeBounds.width
-            baseTick++
+            hasDrawableContent = false
+            nativePdfBridge.invalidate()
         }
         if (!anchorReady) return@LaunchedEffect
         val prefetchExtra = PdfContinuousGeometry.PREFETCH_EXTRA_PAGES
@@ -837,6 +907,7 @@ fun PdfContinuousReaderSurface(
             if (targetFull) {
                 baseCache.remove(index)?.let { runCatching { it.recycle() } }
                 baseCache[index] = bitmap
+                hasDrawableContent = true
                 // Keep the low-resolution copy of this page. Full-page bitmaps are
                 // evicted as the reader moves on; the thumbnail is the replay buffer
                 // for scrolling back. Pages that were full-prefetched before ever
@@ -873,6 +944,7 @@ fun PdfContinuousReaderSurface(
             } else {
                 previewCache.remove(index)?.let { runCatching { it.recycle() } }
                 previewCache[index] = bitmap
+                hasDrawableContent = true
             }
             if (previewCache.size > MAX_PREVIEW_CACHED_PAGES) {
                 // Read the CURRENT layout/scroll after the render. The earlier snapshot
@@ -898,7 +970,7 @@ fun PdfContinuousReaderSurface(
                     previewCache.remove(victim)?.let { runCatching { it.recycle() } }
                 }
             }
-            baseTick++
+            nativePdfBridge.invalidate()
         }
     }
 
@@ -911,6 +983,7 @@ fun PdfContinuousReaderSurface(
         ) {
             detailTile?.bitmap?.let { runCatching { it.recycle() } }
             detailTile = null
+            nativePdfBridge.invalidate()
             return@LaunchedEffect
         }
         val center = PdfContinuousGeometry.centerPage(layout, zoom, scroll, safeBounds)
@@ -946,13 +1019,15 @@ fun PdfContinuousReaderSurface(
             outHeight = outHeight,
         ) ?: return@LaunchedEffect
         detailTile?.bitmap?.let { runCatching { it.recycle() } }
-        detailTile = ContinuousPdfTile(bitmap, center, region, safeBounds.width)
+        detailTile = ReaderNativePdfTile(bitmap, center, region, safeBounds.width)
+        hasDrawableContent = true
+        nativePdfBridge.invalidate()
     }
 
     // 观察"阅读线下的当前页"必须在副作用里做，绝不能写成
     // `val currentPage by derivedStateOf { ... }` + `LaunchedEffect(currentPage)`：
     // 后者把 currentPage 当作组合 key 读取，页面交界每经过一次阅读线（0.25 高度）
-    // 就会让整个画布重组一次，恰好落在滚动帧里，就是"交界处卡一下"。
+    // 就会让整个阅读面重组一次，恰好落在滚动帧里，就是"交界处卡一下"。
     // snapshotFlow 在组合外观察，只把真正的页变化交给这个 effect，不触发重组。
     LaunchedEffect(layout, safeBounds) {
         snapshotFlow { PdfContinuousGeometry.currentPage(layout, zoom, scroll, safeBounds) }
@@ -981,40 +1056,6 @@ fun PdfContinuousReaderSurface(
             }
     }
 
-    // Test panel controls both decay family and its friction. Rebuild the spec when
-    // those values change; each gesture reads the current `decay` value.
-    val tuningDecayMode = FlingTuning.decayMode
-    val tuningFriction = FlingTuning.frictionMultiplier
-    val tuningThreshold = FlingTuning.absVelocityThreshold
-    val exponentialSpec = remember(tuningFriction, tuningThreshold) {
-        exponentialDecay<Float>(
-            frictionMultiplier = tuningFriction,
-            absVelocityThreshold = tuningThreshold,
-        )
-    }
-    val splineSpec = rememberSplineBasedDecay<Float>()
-    val decay = if (tuningDecayMode == FlingTuning.DECAY_EXPONENTIAL) {
-        exponentialSpec
-    } else splineSpec
-    // 手势协程常驻，衰减曲线变化后要实时读取最新 spec 才能立即生效。
-    val latestDecay by rememberUpdatedState(decay)
-    var pendingTap by remember { mutableStateOf<Pair<Offset, Long>?>(null) }
-    var lastTapAt by remember { mutableStateOf(0L) }
-
-    LaunchedEffect(pendingTap) {
-        val tap = pendingTap ?: return@LaunchedEffect
-        delay(DOUBLE_TAP_INTERVAL_MS)
-        if (pendingTap == tap) {
-            pendingTap = null
-            val action = latestTapActionGrid.actionAt(tap.first.x, tap.first.y, viewport.width, viewport.height)
-            when (action) {
-                ReaderTapAction.NEXT_PAGE -> turnPageInCanvas(ReaderTurnDirection.NEXT)
-                ReaderTapAction.PREVIOUS_PAGE -> turnPageInCanvas(ReaderTurnDirection.PREVIOUS)
-                else -> latestOnTapAction(action)
-            }
-        }
-    }
-
     val surfaceDescription = stringResource(R.string.pdf_zoom_hint)
     Box(
         modifier = modifier
@@ -1023,372 +1064,44 @@ fun PdfContinuousReaderSurface(
             .clipToBounds()
             .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
             .semantics { contentDescription = surfaceDescription }
-            .pointerInput(book.bookUrl) {
-                awaitEachGesture {
-                    // wait for the next real press; awaitFirstDown returns at the end of the
-                    // previous gesture, so stopping the fling here would kill inertia at lift.
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    // The button is a sibling overlay inside this Box, so ignore a press on
-                    // its circle and let clickable handle it; otherwise the page-level
-                    // handler can fire a tap turn/menu at the same time. Use the full
-                    // surface size (not safeBounds) because the lock button is anchored to
-                    // the same screen edge as the annotation FAB, outside content padding.
-                    val buttonSizePx = latestLockButtonSizePx.value
-                    val buttonEndPx = latestLockButtonEndPx.value
-                    val buttonBottomPx = latestLockButtonBottomPx.value
-                    val surfaceSize = latestViewport.value
-                    val buttonRight = surfaceSize.width - buttonEndPx
-                    val buttonLeft = buttonRight - buttonSizePx
-                    val buttonBottom = surfaceSize.height - buttonBottomPx
-                    val buttonTop = buttonBottom - buttonSizePx
-                    if (down.position.x in buttonLeft..buttonRight &&
-                        down.position.y in buttonTop..buttonBottom
-                    ) {
-                        latestOnInteraction()
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.changes.none { it.pressed }) break
-                        }
-                        return@awaitEachGesture
-                    }
-                    motionJob.value?.cancel()
-                    userInteracting = true
-                    // A finger down overrides any host page waiting to be applied.
-                    pendingHostAnchor = null
-                    latestOnInteraction()
-                    pendingTap = null
-                    val nowAtDown = System.currentTimeMillis()
-                    val doubleTapCandidate = nowAtDown - lastTapAt <= DOUBLE_TAP_INTERVAL_MS
-                    if (doubleTapCandidate) lastTapAt = 0L
-                    val tracker = VelocityTracker().also { it.addPosition(down.uptimeMillis, down.position) }
-                    var totalDrag = 0f
-                    var dragOffset = Offset.Zero
-                    var moved = false
-                    var multiTouch = false
-                    var longPressed = false
-                    var active = true
-                    var edgeBrightnessActive = false
-                    var edgeBrightnessStartValue = 0
-                    var edgeBrightnessValue = 0
-                    var edgeBrightnessCancelled = false
-                    val edgeBrightnessCandidate = latestEdgeBrightnessEnabled.value &&
-                        ReaderEdgeBrightness.isOnEdge(
-                            down.position.x, surfaceSize.width, edgeBrightnessWidthPx,
-                        )
-                    var edgeBrightnessPending = edgeBrightnessCandidate
-                    val longPressJob = animationScope.launch {
-                        delay(LONG_PRESS_TIMEOUT_MS)
-                        if (!moved && !longPressed) {
-                            longPressed = true
-                            val target = PdfContinuousGeometry.pageAtScreenPoint(
-                                down.position, latestGestureLayout.value,
-                                zoom, scroll, latestGestureBounds.value,
-                            )
-                            if (target != null) latestOnLongPress(target, down.position)
-                        }
-                    }
-                    try {
-                        while (active) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
-                            val allUp = event.changes.none { it.pressed }
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val centroid = event.calculateCentroid()
-                            if (edgeBrightnessActive && event.changes.size > 1) {
-                                // A second finger cancels the brightness swipe; it must never leak
-                                // into PDF pinch/pan or leave the brightness preview uncommitted.
-                                edgeBrightnessActive = false
-                                edgeBrightnessCancelled = true
-                                latestBrightnessCancel.value(edgeBrightnessStartValue)
-                                edgeBrightnessHud.value = null
-                            }
-                            if (edgeBrightnessCancelled) {
-                                if (allUp) {
-                                    active = false
-                                    userInteracting = false
-                                }
-                                continue
-                            }
-                            if (longPressed) {
-                                if (allUp) active = false
-                                continue
-                            }
-                            if (event.changes.size > 1) {
-                                multiTouch = true
-                                longPressJob.cancel()
-                            }
-                            val delta = change.positionChange()
-                            // Always track the gesture displacement; the pending/recognition
-                            // checks below and fallback to normal pan both rely on it.
-                            dragOffset += delta
-                            if (edgeBrightnessPending && !edgeBrightnessActive &&
-                                !longPressed && !multiTouch && event.changes.size == 1 &&
-                                ReaderEdgeBrightness.isVerticalSwipe(
-                                    dragOffset.x,
-                                    dragOffset.y,
-                                    edgeBrightnessSlopPx,
-                                )
-                            ) {
-                                edgeBrightnessActive = true
-                                edgeBrightnessPending = false
-                                edgeBrightnessStartValue = latestBrightnessStart.value()
-                                    .coerceIn(ReaderEdgeBrightness.MIN_BRIGHTNESS, ReaderEdgeBrightness.MAX_BRIGHTNESS)
-                                edgeBrightnessValue = edgeBrightnessStartValue
-                                longPressJob.cancel()
-                                moved = true
-                                motionJob.value?.cancel()
-                                latestBrightnessPreview.value(edgeBrightnessValue)
-                                edgeBrightnessHud.value = edgeBrightnessValue
-                                change.consume()
-                                continue
-                            }
-                            // While waiting to see whether this edge press is a vertical
-                            // brightness swipe, do not let the same delta pan the PDF first.
-                            if (edgeBrightnessPending && !edgeBrightnessActive &&
-                                !longPressed && !multiTouch && event.changes.size == 1
-                            ) {
-                                if (allUp) {
-                                    // A plain tap on the edge must still reach the tap action:
-                                    // fall through to the regular end-of-gesture handling.
-                                    edgeBrightnessPending = false
-                                } else if (kotlin.math.abs(dragOffset.x) > kotlin.math.abs(dragOffset.y) &&
-                                    kotlin.math.abs(dragOffset.x) >= edgeBrightnessSlopPx
-                                ) {
-                                    // Clearly horizontal: hand the held movement back to normal
-                                    // PDF panning once so the edge does not swallow it.
-                                    edgeBrightnessPending = false
-                                    moved = true
-                                    longPressJob.cancel()
-                                    scroll = PdfContinuousGeometry.clampScroll(
-                                        scroll - if (horizontalPanLocked) {
-                                            Offset(0f, dragOffset.y)
-                                        } else dragOffset,
-                                        latestGestureLayout.value,
-                                        zoom,
-                                        latestGestureBounds.value,
-                                    )
-                                    change.consume()
-                                    continue
-                                } else {
-                                    change.consume()
-                                    continue
-                                }
-                            }
-                            if (edgeBrightnessActive) {
-                                edgeBrightnessValue = ReaderEdgeBrightness.valueForDrag(
-                                    edgeBrightnessStartValue,
-                                    down.position.y,
-                                    change.position.y,
-                                    latestViewport.value.height,
-                                )
-                                latestBrightnessPreview.value(edgeBrightnessValue)
-                                edgeBrightnessHud.value = edgeBrightnessValue
-                                change.consume()
-                                if (allUp) {
-                                    active = false
-                                    userInteracting = false
-                                    latestBrightnessCommit.value(edgeBrightnessValue)
-                                }
-                                continue
-                            }
-                            if (event.changes.size > 1 || zoomChange != 1f) {
-                                if (zoomChange != 1f) multiTouch = true
-                                if (zoomChange != 1f || panChange != Offset.Zero) {
-                                    moved = true
-                                    longPressJob.cancel()
-                                    val changed = PdfContinuousGeometry.transformGesture(
-                                        layout = latestGestureLayout.value,
-                                        bounds = latestGestureBounds.value,
-                                        zoom = zoom,
-                                        scroll = scroll,
-                                        zoomChange = zoomChange,
-                                        panChange = panChange,
-                                        centroid = centroid,
-                                    )
-                                    zoom = changed.first
-                                    scroll = if (horizontalPanLocked) {
-                                        // Two-finger zoom must not smuggle the page sideways;
-                                        // keep the current horizontal offset and let only the
-                                        // vertical anchor follow the pinch.
-                                        PdfContinuousGeometry.clampScroll(
-                                            changed.second.copy(x = scroll.x),
-                                            latestGestureLayout.value,
-                                            changed.first,
-                                            latestGestureBounds.value,
-                                        )
-                                    } else changed.second
-                                }
-                            } else {
-                                totalDrag += delta.getDistance()
-                                if (totalDrag > TAP_SLOP_PX) {
-                                    moved = true
-                                    longPressJob.cancel()
-                                    if (delta.y != 0f) {
-                                        scrollingDirection = if (delta.y < 0f) 1 else -1
-                                    }
-                                    scroll = PdfContinuousGeometry.clampScroll(
-                                        scroll - if (horizontalPanLocked) {
-                                            Offset(0f, delta.y)
-                                        } else delta,
-                                        latestGestureLayout.value,
-                                        zoom, latestGestureBounds.value,
-                                    )
-                                }
-                                tracker.addPosition(change.uptimeMillis, change.position)
-                            }
-                            if (allUp) {
-                                active = false
-                                userInteracting = false
-                                if (!longPressed && !moved && !multiTouch && totalDrag <= TAP_SLOP_PX) {
-                                    if (doubleTapCandidate) {
-                                        lastTapAt = 0L
-                                        pendingTap = null
-                                        val targetZoom = if (zoom > 1.05f) {
-                                            1f
-                                        } else {
-                                            PdfContinuousGeometry.DOUBLE_TAP_ZOOM
-                                        }
-                                        val changed = PdfContinuousGeometry.zoomTo(
-                                            layout = latestGestureLayout.value,
-                                            bounds = latestGestureBounds.value,
-                                            zoom = zoom,
-                                            scroll = scroll,
-                                            targetZoom = targetZoom,
-                                            anchorScreen = down.position,
-                                        )
-                                        zoom = changed.first
-                                        scroll = if (horizontalPanLocked) {
-                                            PdfContinuousGeometry.clampScroll(
-                                                changed.second.copy(x = scroll.x),
-                                                latestGestureLayout.value,
-                                                changed.first,
-                                                latestGestureBounds.value,
-                                            )
-                                        } else changed.second
-                                        renderTick++
-                                    } else {
-                                        lastTapAt = System.currentTimeMillis()
-                                        pendingTap = down.position to lastTapAt
-                                    }
-                                    renderTick++
-                                } else if (!longPressed) {
-                                    lastTapAt = 0L
-                                    if (moved && !multiTouch) {
-                                        val vector = tracker.calculateVelocity().let {
-                                            Offset(it.x, it.y)
-                                        }
-                                        val rawSpeed = vector.getDistance()
-                                        val speed = FlingTuning.tunedSpeed(rawSpeed)
-                                        val unit = if (rawSpeed > 0f) vector / rawSpeed else Offset.Zero
-                                        // A purely sideways flick while locked must not even start
-                                        // vertical motion; a diagonal flick keeps only its y part.
-                                        if (speed > 0f && (!horizontalPanLocked || unit.y != 0f)) {
-                                            motionJob.value = animationScope.launch {
-                                                try {
-                                                    var lastValue = 0f
-                                                    Animatable(0f).animateDecay(speed, latestDecay) {
-                                                        val travelled = value - lastValue
-                                                        lastValue = value
-                                                        if (unit.y != 0f) {
-                                                            scrollingDirection = if (unit.y < 0f) 1 else -1
-                                                        }
-                                                        scroll = PdfContinuousGeometry.clampScroll(
-                                                            scroll - if (horizontalPanLocked) {
-                                                                Offset(0f, unit.y * travelled)
-                                                            } else unit * travelled,
-                                                            latestGestureLayout.value,
-                                                            zoom, latestGestureBounds.value,
-                                                        )
-                                                    }
-                                                } finally {
-                                                    renderTick++
-                                                }
-                                            }
-                                        }
-                                    }
-                                    renderTick++
-                                }
-                            }
-                        }
-                    } finally {
-                        longPressJob.cancel()
-                        userInteracting = false
-                    }
-                }
-            }
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            // Read the cache-version counter inside the draw lambda so cache updates
-            // invalidate the canvas without re-running drawing while gestures are moving.
-            baseTick
-            if (layout.pageCount == 0) return@Canvas
-            val visible = PdfContinuousGeometry.visiblePages(
-                layout, zoom, scroll, safeBounds, extraPages = 1,
-            )
-            if (!visible.isEmpty() && cacheWidthPx == safeBounds.width) {
-                for (index in visible) {
-                    val bitmap = baseCache[index] ?: previewCache[index]
-                    val dst = PdfContinuousGeometry.pageScreenRect(
-                        index, layout, zoom, scroll, safeBounds,
-                    )
-                    if (bitmap != null && !bitmap.isRecycled) {
-                        drawImage(
-                            image = bitmap.asImageBitmap(),
-                            dstOffset = IntOffset(dst.left.roundToInt(), dst.top.roundToInt()),
-                            dstSize = IntSize(
-                                dst.width.roundToInt().coerceAtLeast(1),
-                                dst.height.roundToInt().coerceAtLeast(1),
-                            ),
-                            filterQuality = if (index in baseCache) {
-                                FilterQuality.Medium
-                            } else FilterQuality.Low,
-                        )
-                    } else {
-                        // Fill the known page rectangle so a fast fling does not make
-                        // incoming pages look like gaps while their first preview renders.
-                        drawRect(
-                            color = Color(0xFFF2F2F2),
-                            topLeft = Offset(dst.left, dst.top),
-                            size = Size(dst.width, dst.height),
-                        )
+        key(book.bookUrl) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    ReaderNativePdfBodyView(context).also { view ->
+                        nativePdfBridge.attach(view)
                     }
-                }
-            }
-            val tile = detailTile
-            if (tile != null && !tile.bitmap.isRecycled &&
-                tile.widthPx == safeBounds.width
-            ) {
-                val pageRect = PdfContinuousGeometry.pageScreenRect(
-                    tile.pageIndex, layout, zoom, scroll, safeBounds,
-                )
-                val dst = Rect(
-                    pageRect.left + pageRect.width * tile.region.left,
-                    pageRect.top + pageRect.height * tile.region.top,
-                    pageRect.left + pageRect.width * tile.region.right,
-                    pageRect.top + pageRect.height * tile.region.bottom,
-                )
-                drawImage(
-                    image = tile.bitmap.asImageBitmap(),
-                    dstOffset = IntOffset(dst.left.roundToInt(), dst.top.roundToInt()),
-                    dstSize = IntSize(
-                        dst.width.roundToInt().coerceAtLeast(1),
-                        dst.height.roundToInt().coerceAtLeast(1),
-                    ),
-                    filterQuality = FilterQuality.High,
-                )
-            }
+                },
+                update = { view ->
+                    view.setBodyBackgroundColor(backgroundColor.toArgb())
+                    view.setDrawProviders(
+                        layoutProvider = { latestGestureLayout.value },
+                        boundsProvider = { latestGestureBounds.value },
+                        zoomProvider = { zoom },
+                        scrollProvider = { scroll },
+                        cacheWidthProvider = { cacheWidthPx },
+                        pageBitmapProvider = { index ->
+                            baseCache[index] ?: previewCache[index]
+                        },
+                        detailTileProvider = { detailTile },
+                    )
+                    view.setGestureHandler(pdfGestureHandler)
+                },
+                onRelease = { view ->
+                    view.release()
+                    nativePdfBridge.detach(view)
+                    pdfGestureRuntime.cancel()
+                },
+            )
         }
-        // baseTick makes cache additions observable to composition for the first-frame
-        // overlay; after a page is cached the canvas itself paints it in the draw phase.
-        baseTick
-        if (failed && baseCache.isEmpty() && previewCache.isEmpty() && detailTile == null) {
+        if (failed && !hasDrawableContent) {
             AppText(
                 text = stringResource(R.string.pdf_zoom_failed),
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
             )
-        } else if (!failed && baseCache.isEmpty() && previewCache.isEmpty() && detailTile == null) {
+        } else if (!failed && !hasDrawableContent) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
         ReaderEdgeBrightnessHud(
@@ -1396,7 +1109,7 @@ fun PdfContinuousReaderSurface(
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 96.dp),
         )
         // PDF-only floating control, centered above the annotation FAB. It is a
-        // sibling of the gesture Canvas, so taps on it never become page drags/turns.
+        // sibling of the native PDF View, so taps on it never become page drags/turns.
         // It follows the FAB upward when the annotation panel opens (the panel is
         // drawn above this surface and must not cover the lock button). The state is
         // saveable per book, so rotation keeps the chosen lock.

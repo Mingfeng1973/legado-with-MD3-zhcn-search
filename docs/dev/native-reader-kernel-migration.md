@@ -5,8 +5,10 @@
 Keep the current Compose reader UI and all feature entry points. Replace the continuous-scroll
 text body kernel (page window, drawing, touch routing for scroll, fling, chapter-boundary
 resistance, and commit timing) with a native Android View engine. The original paged/curl
-readers, PDF path, menus, sheets, selection menu, search, TOC, read-aloud, bookmarks, AI,
-translation and settings stay as the feature layer.
+readers stay on the Compose path; the v125 migration also moves continuous PDF drawing and
+touch to native Views while keeping PDF geometry, caches, host protocols, menus, sheets,
+selection menu, search, TOC, read-aloud, bookmarks, AI, translation and settings as the
+feature layer.
 
 The final state has one text reading surface. The old Compose scroll body is removed after
 feature parity is verified. Do not ship a partial native UI as the default.
@@ -82,7 +84,7 @@ Page-window mechanics that must stay atomic:
    aloud overlays, element clicks, accessibility semantics and the `reader_content` test
    tag. Keep the old Canvas body as fallback until the full test/screenshot matrix passes.
 6. **Delete old scroll kernel** — remove scroll-only state/effects/gesture branches and
-   `ScrollPageStack`; keep paged/curl, PDF, menus and feature controllers.
+  `ScrollPageStack`; keep paged/curl, PDF host protocols, menus and feature controllers.
 
 ## Verification expectations
 
@@ -91,9 +93,20 @@ Page-window mechanics that must stay atomic:
   visible text position).
 - Device matrix: single/long window, chapter boundary resistance/snap, target page turns,
   TOC search hits, selection and menu actions, read-aloud follow, bookmarks, font/theme/
-  background image/night/e-ink, rotation/multi-window, return stack, PDF untouched.
+  background image/night/e-ink, rotation/multi-window, return stack, and the new native
+  PDF continuous surface.
 - Use `ReaderPerfTrace` markers and frame/screenshot probes for parity; do not judge the
   native swap from an APK build alone.
+
+### v125 release-like test channel
+
+The `releaseTest` build type is a no-minify release runtime for gesture/UI comparison. It
+builds `assembleAppCoreReleaseTest`, keeps version suffix `-test`, and uses the existing
+`.debug` application id because `google-services.json` only has clients for the production
+and debug ids. The app label is "阅读·测试". Build it without publishing through
+`build-release-for-user.yml` with `test_release=true`; the artifact is
+`legado-test-release-apk`. It installs beside the production app, but not beside the old
+debug-signed `.debug` test build: uninstall that build once before installing this one.
 
 ## Implementation status
 
@@ -152,22 +165,16 @@ Page-window mechanics that must stay atomic:
 
 ## Native gesture ownership
 
-The continuous-scroll gesture arbiter receives raw touches from
-`ReaderNativeBodyView.onTouchEvent`. Paged/curl modes now mount a transparent
-`ReaderNativeGestureHostView` above the Compose page renderer and feed the same
-`ReaderNativeGestureRuntime` and `runReaderNativeGesture` path.
-`ReaderNativeGestureRouting` is the single owner decision: SCROLL always uses the body
-View; paged/curl modes use the transparent host in v125. The old Compose `pointerInput`
-remains temporarily as an emergency fallback behind the routing switch and returns
-immediately when native owns the mode. Do not remove that guard until all paged/curl
-modes have passed device verification.
-
-`ReaderCanvasSurface` owns the remembered runtime; DOWN starts a coroutine, later
-samples go through a `Channel`, and the coroutine converts them into
-`ReaderRawPointerChange` events used by the ported arbiter. Compose overlays above the
-gesture host (reader menu dismiss layer, selection popup, sheets) keep their own touch
-interception. An Activity-level interceptor was tried and removed because exact
-coordinates and overlay hit-testing are safer at the body/gesture host.
+The continuous-scroll gesture arbiter now receives raw touches from
+`ReaderNativeBodyView.onTouchEvent`. `ReaderCanvasSurface` owns a remembered
+`ReaderNativeGestureRuntime`; DOWN starts a coroutine, later samples go through a
+`Channel`, and the coroutine converts them into `ReaderRawPointerChange` events used by
+the ported arbiter. `ReaderCanvasSurface` keeps one `pointerInput` for mounted page/curl
+modes, but it returns immediately in scroll mode so the body View is the only scroll
+gesture owner. Compose overlays above the body (reader menu dismiss layer, selection
+popup, sheets) keep their own touch interception. An Activity-level interceptor was
+tried and removed because exact coordinates and overlay hit-testing are safer at the
+body View.
 
 Scroll-mode behaviours now routed through the native body (device verification checklist):
 
@@ -179,28 +186,42 @@ Scroll-mode behaviours now routed through the native body (device verification c
 - screen-edge brightness drag/cancel and HUD;
 - `onReaderInteraction`, `readerTouchActive`-dependent settle gates, accessibility
   scroll/turn semantics, and page-commit callbacks;
-- paged/curl taps, drags, selection, bookmark pull, brightness and page-turn branches
-  use the native gesture host by default in v125; the Compose loop is the emergency
-  fallback.
+- paged/curl modes are intentionally outside the v125 migration scope and continue to use
+  the original Compose arbiter. The user only reads in continuous-scroll mode.
 
 Bookmark pull/toggle is paged/curl-only. `pullBookmark()` passes
 `pagedMode = mode != SCROLL`, and `PullBookmarkGesture` requires `pagedMode == true`;
-scroll mode did not enable it in v123 either. Both the native paged path and the
-Compose fallback keep that behaviour.
+scroll mode did not enable it in v123 either. The paged/curl Compose arbiter keeps that
+behaviour.
 
-The native path must still preserve the page-window/selection geometry and the paged
-modes. The remaining gate is device verification of the paged/curl checklist after the
-v125 cleanup.
+The native path must still preserve the page-window/selection geometry. Paged/curl modes
+are not part of the v125 native acceptance gate.
 
 ### v125 cleanup
 
 - The scroll-only branch blocks were removed from the mounted Compose `pointerInput` in
   `ReaderCanvasSurface`: scroll drag/fling/resistance state and both `scrollDrag` event
-  bodies are gone. That loop now serves only paged/curl modes and still short-circuits
-  when `ReaderNativeGestureRouting` assigns the mode to native touch.
-- The native `runReaderNativeGesture` retains its paged/curl branches; v125 routes paged
-  modes to them through `ReaderNativeGestureHostView`. After the paged/curl device
-  checklist passes, delete the Compose loop and the fallback switch.
+  bodies are gone. That loop now serves only paged/curl modes and still short-circuits at
+  `nativeScrollGestureActive`, so scroll mode cannot reclaim the gesture.
+- The native `runReaderNativeGesture` still contains its paged/curl branches from the
+  original port. Paged/curl modes are not migrated in v125, so those branches are unused
+  for now; the Compose loop remains their only owner.
 - `ReaderRawTouchTracker`/`ReaderNativeGestureRuntime` regression tests were added in
   `ReaderNativeGesturesTest` (multi-pointer lift, cancel, session handoff, new-DOWN
-  cancellation, native body/gesture host touch forwarding, and routing coverage).
+  cancellation, native body touch forwarding).
+
+### v125 native PDF continuous surface
+
+- `PdfContinuousReaderSurface` keeps its host signature and all of its cache, prefetch,
+  page measurement, anchor, progress and overlay protocols. Only the continuous PDF body
+  drawing and raw touch ownership moved.
+- `ReaderNativePdfBodyView` draws visible page bitmaps and the detail tile with Android
+  Canvas. `ReaderNativePdfBridge` only attaches/invalidates it; bitmaps and
+  `PdfPageRenderer` remain owned by the Compose host.
+- `ReaderNativePdfGestureController` runs through the shared
+  `ReaderNativeGestureRuntime` and preserves pan, pinch centroid, double-tap zoom, tap
+  actions, image long-press, edge brightness, horizontal lock and tuned fling. The old PDF
+  Compose Canvas/pointerInput was removed; there is no runtime fallback in v125.
+- `ReaderNativePdfGestureMathTest` covers single-pointer pan, two-pointer zoom/pan,
+  pointer add/lift, cancel and horizontal lock. PDF still has no text selection, handles,
+  double-page layout or page-turn animation.

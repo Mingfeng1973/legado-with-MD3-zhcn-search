@@ -189,8 +189,6 @@ import io.legado.app.feature.reader.platform.NativeFlingDriver
 import io.legado.app.feature.reader.nativebody.ReaderNativeBodyBridge
 import io.legado.app.feature.reader.nativebody.ReaderNativeBodyPalette
 import io.legado.app.feature.reader.nativebody.ReaderNativeBodyView
-import io.legado.app.feature.reader.nativebody.ReaderNativeGestureHostView
-import io.legado.app.feature.reader.nativebody.ReaderNativeGestureRouting
 import io.legado.app.feature.reader.nativebody.ReaderNativeScrollOffsetDelegate
 import io.legado.app.feature.reader.nativebody.ReaderNativeBodyGestureHandler
 import io.legado.app.feature.reader.nativebody.ReaderNativeGestureRuntime
@@ -2618,11 +2616,9 @@ fun ReaderCanvasSurface(
         }
     }
 
-    val nativeGestureActive = ReaderNativeGestureRouting.owns(transitionMode)
-    val nativePagedGestureActive =
-        nativeGestureActive && transitionMode != ReaderTransitionMode.SCROLL
+    val nativeScrollGestureActive = transitionMode == ReaderTransitionMode.SCROLL
     val nativeReaderGestureHandler: ((MotionEvent, Int, Int) -> Boolean)? =
-        if (nativeGestureActive) {
+        if (nativeScrollGestureActive) {
             { event, width, height ->
                 nativeReaderGestureRuntime.onTouchEvent(
                     event = event,
@@ -2644,7 +2640,7 @@ fun ReaderCanvasSurface(
             null
         }
 
-    DisposableEffect(nativeGestureActive, transitionMode) {
+    DisposableEffect(nativeScrollGestureActive) {
         onDispose {
             nativeReaderGestureRuntime.cancel()
         }
@@ -2701,9 +2697,9 @@ fun ReaderCanvasSurface(
             current.widthPx,
             current.heightPx,
             configuredTouchSlopPx,
-            nativeGestureActive,
+            nativeScrollGestureActive,
         ) {
-            if (nativeGestureActive) return@pointerInput
+            if (nativeScrollGestureActive) return@pointerInput
             val pageTouchSlop = ReaderGestureSettingsPolicy.touchSlopPx(
                 viewConfiguration.touchSlop,
                 configuredTouchSlopPx,
@@ -3784,22 +3780,6 @@ fun ReaderCanvasSurface(
             redrawSignal = redrawSignal,
             handleDragging = { selectionDragEndpoint != null },
         )
-        if (nativePagedGestureActive) {
-            // Rendering for paged/curl modes is still Compose. Only raw touch ownership moves
-            // to this transparent View, so the host is the top layer inside the surface; menus,
-            // sheets and selection popups remain separate Compose windows above it.
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    ReaderNativeGestureHostView(context).apply {
-                        setGestureHandler(nativeReaderGestureHandler)
-                    }
-                },
-                update = { view ->
-                    view.setGestureHandler(nativeReaderGestureHandler)
-                },
-            )
-        }
     }
 }
 
