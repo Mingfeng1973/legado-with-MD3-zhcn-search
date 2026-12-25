@@ -3,6 +3,7 @@ package io.legado.app.feature.reader.nativebody
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.MotionEvent
 import android.view.View
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
@@ -50,6 +51,7 @@ internal class ReaderNativeBodyView(
     private var selectionPreviewStyle: TextProcessStyle? = null
     private var palette: ReaderNativeBodyPalette? = null
     private var imageProvider: (ReaderElement.Image) -> Bitmap? = { null }
+    private var gestureHandler: ReaderNativeBodyGestureHandler? = null
 
     init {
         isClickable = false
@@ -66,6 +68,16 @@ internal class ReaderNativeBodyView(
         this.currentPageTopOffsetProvider = currentPageTopOffsetProvider
         this.pageWindowProvider = pageWindowProvider
         invalidate()
+    }
+
+    fun setGestureHandler(handler: ReaderNativeBodyGestureHandler?) {
+        gestureHandler = handler
+        isClickable = handler != null
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val handler = gestureHandler ?: return super.onTouchEvent(event)
+        return handler.onTouchEvent(event, width, height)
     }
 
     fun setScrollOffset(offsetPx: Float) {
