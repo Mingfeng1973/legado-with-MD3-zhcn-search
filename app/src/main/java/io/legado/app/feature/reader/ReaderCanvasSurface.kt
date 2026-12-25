@@ -3198,7 +3198,6 @@ private class ScrollRenderWindowCache {
     var pages: List<ReaderPage> = emptyList()
 }
 
-@Composable
 /**
  * 长窗口预热触发键。外部内核按“8 页块”触发，块内翻页不再取消正在进行的后台预热；
  * 旧稳定窗口仍按页窗口触发。
@@ -3209,6 +3208,7 @@ private data class ScrollPrewarmTrigger(
     val externalRevision: Long,
 )
 
+@Composable
 private fun ScrollPageStack(
     redrawSignal: State<Long>,
     windowProvider: () -> ReaderPageWindow,
