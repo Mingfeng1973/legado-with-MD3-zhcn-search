@@ -82,9 +82,6 @@ import io.legado.app.feature.reader.PdfContinuousReaderSurface
 import io.legado.app.feature.reader.core.gesture.ReaderTapAction
 import io.legado.app.feature.reader.core.model.ReaderElement
 import io.legado.app.help.book.isPdf
-import io.legado.app.help.book.isImage
-import io.legado.app.help.book.isLocal
-import io.legado.app.help.book.isLocalManga
 import io.legado.app.feature.reader.core.gesture.ReaderTapActionGrid
 import io.legado.app.feature.reader.core.model.readerBackgroundAlpha
 import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
@@ -173,7 +170,6 @@ fun ReadBookRouteScreen(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
     isTopRoute: Boolean = true,
-    readAloud: Boolean = false,
     onEffectsReady: () -> Unit = {},
     onOpenSearch: (word: String?, bookUrl: String, autoFocus: Boolean) -> Unit = { _, _, _ -> },
     onOpenBookInfo: (name: String, author: String, bookUrl: String) -> Unit,
@@ -227,7 +223,6 @@ fun ReadBookRouteScreen(
     val edgeBrightnessAvailable = readPreferences.edgeBrightnessGesture && !state.menuVisible
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var nativeAutoLaunched by rememberSaveable(state.book?.bookUrl) { mutableStateOf(false) }
     val nativeReaderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -243,43 +238,7 @@ fun ReadBookRouteScreen(
         }
     }
     val launchNativeReader = {
-        nativeAutoLaunched = true
         nativeReaderLauncher.launch(Intent(context, NativeReadPrototypeActivity::class.java))
-    }
-    // 本地文字书 + 连续滚动 + 绘制优化开启时，原生模式作为默认阅读面；仍保留旧阅读器
-    // 作为菜单/选字/搜索等功能的兼容入口（从原生返回即可使用）。
-    LaunchedEffect(
-        state.isInitFinish,
-        state.book?.bookUrl,
-        ReadBook.isScroll,
-        readPreferences.optimizeRender,
-        readAloud,
-        state.translationMode,
-        state.isReadAloudRunning,
-        state.isAutoPage,
-    ) {
-        if (nativeAutoLaunched || readAloud || !state.isInitFinish ||
-            !readPreferences.optimizeRender ||
-            state.isReadAloudRunning || state.isAutoPage || state.translationMode
-        ) {
-            return@LaunchedEffect
-        }
-        val book = state.book ?: return@LaunchedEffect
-        if (!book.isLocal || book.isImage || book.isPdf || book.isLocalManga) {
-            return@LaunchedEffect
-        }
-        while (isActive) {
-            val input = ReadBook.readerChapterInputWindow.current
-            if (input != null && input.chapter.index == ReadBook.durChapterIndex) break
-            delay(50)
-        }
-        if (!isActive) return@LaunchedEffect
-        if (!ReadBook.isScroll || readAloud || state.isReadAloudRunning ||
-            state.isAutoPage || state.translationMode
-        ) {
-            return@LaunchedEffect
-        }
-        launchNativeReader()
     }
     val appUiConfiguration = LocalAppUiConfiguration.current
     val isDarkTheme = appUiConfiguration.isDarkTheme
