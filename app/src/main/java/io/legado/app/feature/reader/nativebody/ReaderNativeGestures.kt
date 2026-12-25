@@ -187,6 +187,14 @@ internal class ReaderNativeGestureRuntime {
         channel.trySend(touch)
         return true
     }
+
+    /** Ends a gesture when the host leaves composition or switches away from the native path. */
+    fun cancel() {
+        activeJob?.cancel()
+        activeJob = null
+        activeChannel?.close()
+        activeChannel = null
+    }
 }
 
 internal fun interface ReaderNativeBodyGestureHandler {
