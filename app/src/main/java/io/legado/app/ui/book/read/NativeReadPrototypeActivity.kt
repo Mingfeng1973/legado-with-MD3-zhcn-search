@@ -82,8 +82,9 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
             setPadding(dp(22), dp(26), dp(22), dp(48))
         }
         val baseTypeface = resolveTypeface()
+        val titleMode = ReadBookConfig.titleMode
 
-        if (ReadBookConfig.titleMode != 2 && input.displayTitle.isNotBlank()) {
+        if (titleMode != 2 && input.displayTitle.isNotBlank()) {
             val titleView = TextView(this).apply {
                 text = htmlOrPlain(input.displayTitle)
                 setTextColor(ReadBookConfig.resolvedTitleColor)
@@ -93,7 +94,7 @@ class NativeReadPrototypeActivity : AppCompatActivity() {
                 )
                 setLineSpacing(0f, (ReadBookConfig.titleLineSpacingExtra / 10f).coerceAtLeast(1f))
                 typeface = Typeface.create(baseTypeface, Typeface.BOLD)
-                gravity = if (ReadBookConfig.titleMode == 1) {
+                gravity = if (titleMode == 1) {
                     Gravity.CENTER_HORIZONTAL
                 } else {
                     Gravity.START
