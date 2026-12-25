@@ -500,7 +500,9 @@ fun ReaderCanvasSurface(
     // the draw pass does not synchronously build text layout on the UI thread.
     // 每 4 页换桶前，预热会同时保留当前窗口、下一桶和前后预热页（最多约 15 页）；
     // 容量留到 18，避免下一窗口数据在换桶前被挤掉后又同步重建。
-    val scrollDrawCache = remember { ScrollPageDrawCache(18) }
+    // 长窗口后台预热以 8 页块、约 24 页为一个预热段；缓存容量要盖住这一整段，
+    // 否则刚预构建的下一页会被 LRU 立刻挤掉（对比静读的前后块缓存）。
+    val scrollDrawCache = remember { ScrollPageDrawCache(28) }
     // 朗读定位 provider 必须延迟求值：这里若用 `rememberUpdatedState { ... scrollOffset }`
     // 包裹，lambda 会在每次组合时重新执行并读到 scrollOffset 这个快照状态，于是拖动/fling
     // 每一帧都会让整个画布重组，并重做一次可见文本扫描（与 436 行「零重组」的意图相悖，
@@ -3197,6 +3199,16 @@ private class ScrollRenderWindowCache {
 }
 
 @Composable
+/**
+ * 长窗口预热触发键。外部内核按“8 页块”触发，块内翻页不再取消正在进行的后台预热；
+ * 旧稳定窗口仍按页窗口触发。
+ */
+private data class ScrollPrewarmTrigger(
+    val pageWindow: ReaderPageWindow?,
+    val externalBlock: Int,
+    val externalRevision: Long,
+)
+
 private fun ScrollPageStack(
     redrawSignal: State<Long>,
     windowProvider: () -> ReaderPageWindow,
@@ -3357,10 +3369,31 @@ private fun ScrollPageStack(
 
     LaunchedEffect(Unit) {
         snapshotFlow {
-            latestWindowProvider() to latestExternalWindowRevision()
+            val revision = latestExternalWindowRevision()
+            val externalPages = latestExternalPageList?.invoke().orEmpty()
+            if (externalPages.isNotEmpty()) {
+                val currentId = latestWindowProvider().current?.id
+                val index = if (currentId != null) {
+                    externalPages.indexOfFirst { it.id == currentId }
+                } else {
+                    -1
+                }
+                ScrollPrewarmTrigger(
+                    pageWindow = null,
+                    externalBlock = if (index >= 0) index / 8 else -1,
+                    externalRevision = revision,
+                )
+            } else {
+                ScrollPrewarmTrigger(
+                    pageWindow = latestWindowProvider(),
+                    externalBlock = -1,
+                    externalRevision = revision,
+                )
+            }
         }
             .distinctUntilChanged()
-            .collectLatest { (pageWindow, _) ->
+            .collectLatest { trigger ->
+                val pageWindow = trigger.pageWindow ?: latestWindowProvider()
                 val current = pageWindow.current
                 val next = pageWindow.next
                 val windowPages = listOfNotNull(
@@ -3370,15 +3403,13 @@ private fun ScrollPageStack(
                     pageWindow.nextPlus,
                 )
                 val externalPages = latestExternalPageList?.invoke().orEmpty()
-                val externalCurrentIndex = if (externalPages.isNotEmpty() && current != null) {
-                    externalPages.indexOfFirst { it.id == current.id }
-                } else {
-                    -1
-                }
                 val warmPages = when {
-                    externalCurrentIndex >= 0 -> {
-                        val start = (externalCurrentIndex - 4).coerceAtLeast(0)
-                        val end = (externalCurrentIndex + 9).coerceAtMost(externalPages.size)
+                    trigger.externalBlock >= 0 && externalPages.isNotEmpty() -> {
+                        // 外部长窗口：以当前 8 页块为锚，预构建“前一块尾 + 当前块 + 后两块”
+                        // 共约 24 页。块内翻页不会重启任务，只有进入下一块/窗口重排才触发。
+                        val blockStart = trigger.externalBlock * 8
+                        val start = (blockStart - 6).coerceAtLeast(0)
+                        val end = (blockStart + 18).coerceAtMost(externalPages.size)
                         externalPages.subList(start, end)
                     }
                     externalPages.isNotEmpty() -> windowPages
@@ -3429,7 +3460,7 @@ private fun ScrollPageStack(
                 }
             }
         }
-                if (externalCurrentIndex < 0 &&
+                if (trigger.externalBlock < 0 &&
                     current != null && next != null &&
                     current.id.pageIndex % 4 == 3 &&
                     next.id.chapterIndex == current.id.chapterIndex &&
