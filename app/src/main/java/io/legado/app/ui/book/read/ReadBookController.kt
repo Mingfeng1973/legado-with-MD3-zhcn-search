@@ -3147,8 +3147,9 @@ class ReadBookController(
     /**
      * 独立连续滚动内核的原始页面长窗口。
      *
-     * 只取同一章的普通页面，不做页眉页脚装饰、不提交宿主阅读位置。调用方负责在窗口边缘
-     * 重新居中，并把最终页在停稳时交回 [commitComposeScrollPage]。跨章仍回退原有宿主路径。
+     * 取当前页前后已排好版的原始页面（可跨相邻章），不做页眉页脚装饰、不提交宿主位置。
+     * 调用方负责在窗口边缘重新居中，并把最终页在停稳时交回 [commitLongScrollPage]。
+     * 遇到占位页/加载页即截断，仍然把未就绪的章节交界交给宿主。
      */
     fun composeLongScrollPageSlice(
         pageId: ReaderPageId,
@@ -3158,18 +3159,13 @@ class ReadBookController(
         val pages = directReaderPages
         val center = pages.indexOfFirst { it.id == pageId }
         if (center < 0) return emptyList()
-        val chapter = pageId.chapterIndex
         if (pages[center].isPlaceholder) return emptyList()
         var start = center
-        while (start > 0 && center - start < beforePages &&
-            pages[start - 1].id.chapterIndex == chapter &&
-            !pages[start - 1].isPlaceholder
-        ) {
+        while (start > 0 && center - start < beforePages && !pages[start - 1].isPlaceholder) {
             start--
         }
         var end = center
         while (end + 1 < pages.size && end - center < afterPages &&
-            pages[end + 1].id.chapterIndex == chapter &&
             !pages[end + 1].isPlaceholder
         ) {
             end++
@@ -3346,6 +3342,35 @@ class ReadBookController(
             ?: ReadBook.durChapterIndex
         if (target.id.chapterIndex != hostChapter) return null
         if (!target.isPlaceholder) commitManualReaderPage(index)
+        val window = publishDirectReaderWindow(index)
+        pageChanged = true
+        viewModel.startBackupJob()
+        return window
+    }
+
+    /**
+     * 独立长窗口内已经滚到相邻章时，在停稳后一次补齐宿主章节、位置和页窗口。
+     * 只滚动到真实已排好的页面，不在这里启动排版；排版未就绪的章界仍由旧路径处理。
+     */
+    fun commitLongScrollPage(pageId: ReaderPageId): ReaderPageWindow? {
+        val target = directReaderPages.firstOrNull { it.id == pageId } ?: return null
+        if (target.isPlaceholder) return null
+        val targetChapter = target.id.chapterIndex
+        while (ReadBook.durChapterIndex != targetChapter) {
+            val moved = if (ReadBook.durChapterIndex < targetChapter) {
+                ReadBook.moveToNextChapter(upContent = false, upContentInPlace = false)
+            } else {
+                ReadBook.moveToPrevChapter(
+                    upContent = false,
+                    toLast = true,
+                    upContentInPlace = false,
+                )
+            }
+            if (!moved) return null
+        }
+        val index = directReaderPages.indexOfFirst { it.id == pageId }
+        if (index < 0 || directReaderPages[index].isPlaceholder) return null
+        commitManualReaderPage(index)
         val window = publishDirectReaderWindow(index)
         pageChanged = true
         viewModel.startBackupJob()
