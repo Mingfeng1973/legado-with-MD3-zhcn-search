@@ -679,16 +679,16 @@ fun PdfContinuousReaderSurface(
                 scrollingDirection = direction
             }
 
-            override fun tapActionGrid() = latestTapActionGrid.value
+            override fun tapActionGrid() = latestTapActionGrid
             override fun onOtherTapAction(action: ReaderTapAction) {
-                latestOnTapAction.value(action)
+                latestOnTapAction(action)
             }
             override fun onLongPress(pageIndex: Int, offset: Offset) {
-                latestOnLongPress.value(pageIndex, offset)
+                latestOnLongPress(pageIndex, offset)
             }
-            override fun onInteraction() = latestOnInteraction.value()
+            override fun onInteraction() = latestOnInteraction()
             override fun onPageBoundary(direction: ReaderTurnDirection) {
-                latestOnPageBoundary.value(direction)
+                latestOnPageBoundary(direction)
             }
             override fun onSettled() {
                 renderTick++
