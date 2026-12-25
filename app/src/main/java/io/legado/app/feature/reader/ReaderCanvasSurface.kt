@@ -321,6 +321,7 @@ fun ReaderCanvasSurface(
         localScrollWindow
             ?: ReaderPageNavigator.resolveWindow(latestHostPages, pendingPageBase, pendingPageWindow)
     fun longScrollKernelActive(): Boolean = latestUseLongScrollKernel()
+    val longScrollKernelEnabledNow = longScrollKernelActive()
     /** 滚动中每页的四页视图：独立内核从长窗口切片，旧内核仍逐页向控制器 peek。 */
     fun peekLocalScrollWindow(pageId: ReaderPageId, direction: ReaderTurnDirection): ReaderPageWindow? {
         if (!longScrollKernelActive()) return latestPeekScrollWindow(pageId, direction)
@@ -605,8 +606,13 @@ fun ReaderCanvasSurface(
     // 独立长窗口内核：进入滚动模式、宿主换页/换章或重排后把窗口放在当前页附近。
     // 窗口内普通翻页不会触发这里，只有真正离开窗口才重新取切片。
     var longScrollLoadedLayoutRevision by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(current.id, current.layoutRevision, transitionMode) {
-        if (transitionMode == ReaderTransitionMode.SCROLL && longScrollKernelActive()) {
+    LaunchedEffect(
+        current.id,
+        current.layoutRevision,
+        transitionMode,
+        longScrollKernelEnabledNow,
+    ) {
+        if (transitionMode == ReaderTransitionMode.SCROLL && longScrollKernelEnabledNow) {
             val anchorPageId = localScrollWindow?.current?.id ?: current.id
             if (longScrollLoadedLayoutRevision != current.layoutRevision) {
                 longScrollWindow.recenter(anchorPageId)
@@ -614,6 +620,8 @@ fun ReaderCanvasSurface(
             } else {
                 longScrollWindow.prepare(anchorPageId)
             }
+        } else if (!longScrollKernelEnabledNow) {
+            longScrollLoadedLayoutRevision = null
         }
     }
     var textSelection by remember { mutableStateOf<ReaderSelection?>(null) }
