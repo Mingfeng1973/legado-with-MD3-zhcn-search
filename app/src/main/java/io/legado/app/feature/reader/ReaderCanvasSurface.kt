@@ -3508,11 +3508,18 @@ private fun ScrollPageStack(
         },
         update = { view ->
             redrawSignal.value
-            val window = latestWindowProvider()
-            view.setPageLayout(
-                pages = renderPagesState.value,
-                currentPageTopOffsetPx = renderCurrentTopOffsetState.value,
-                window = window,
+            @Suppress("UNUSED_VARIABLE")
+            val pagesSignal = renderPagesState.value
+            @Suppress("UNUSED_VARIABLE")
+            val topOffsetSignal = renderCurrentTopOffsetState.value
+            @Suppress("UNUSED_VARIABLE")
+            val windowSignal = latestWindowProvider()
+            // Read page layout at draw time so an inertial page crossing cannot show
+            // a stale window/offset for one frame (whole-background flash).
+            view.setPageLayoutProviders(
+                pagesProvider = { renderPagesState.value },
+                currentPageTopOffsetProvider = { renderCurrentTopOffsetState.value },
+                pageWindowProvider = { latestWindowProvider() },
             )
             view.setSelection(
                 selection = latestSelectionProviderState.value.invoke(),
