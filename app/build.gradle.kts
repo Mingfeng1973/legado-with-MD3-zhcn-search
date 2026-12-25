@@ -125,7 +125,7 @@ android {
          * but a parallel application id so it can be installed beside the main build.
          * It is signed with the release keystore when one is supplied by the build job.
          */
-        create("testRelease") {
+        create("releaseTest") {
             initWith(getByName("noR8"))
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test"

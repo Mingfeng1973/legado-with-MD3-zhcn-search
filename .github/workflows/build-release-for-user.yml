@@ -61,7 +61,7 @@ jobs:
         run: |
           chmod +x gradlew
           if [ "$TEST_RELEASE" = "true" ]; then
-            TASK=assembleAppCoreTestRelease
+            TASK=assembleAppCoreReleaseTest
           else
             TASK=assembleAppCoreNoR8
           fi
@@ -82,4 +82,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: legado-test-release-apk
-          path: app/build/outputs/apk/appCore/testRelease/*.apk
+          path: app/build/outputs/apk/appCore/releaseTest/*.apk
