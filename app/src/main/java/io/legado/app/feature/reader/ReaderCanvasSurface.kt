@@ -98,6 +98,7 @@ import androidx.compose.ui.semantics.verticalScrollAxisRange
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import android.view.WindowManager
@@ -129,6 +130,8 @@ import io.legado.app.feature.reader.core.model.ReaderPageTip
 import io.legado.app.feature.reader.core.model.ReaderPageWindow
 import io.legado.app.feature.reader.core.model.ReaderRect
 import io.legado.app.feature.reader.core.scroll.LongScrollPageWindow
+import io.legado.app.feature.reader.core.scroll.ReaderChapterBoundaryPolicy
+import io.legado.app.feature.reader.core.scroll.ReaderScrollSettlePolicy
 import io.legado.app.feature.reader.core.model.ReaderTextStyle
 import io.legado.app.feature.reader.core.model.ReaderTextBackgroundImage
 import io.legado.app.feature.reader.core.model.ReaderTipAlignment
@@ -181,6 +184,10 @@ import io.legado.app.feature.reader.platform.ReaderBookmarkBadgeRenderer
 import io.legado.app.feature.reader.platform.ReaderPageDecorationDrawCache
 import io.legado.app.feature.reader.platform.ReaderTextBackgroundLoader
 import io.legado.app.feature.reader.platform.NativeFlingDriver
+import io.legado.app.feature.reader.nativebody.ReaderNativeBodyBridge
+import io.legado.app.feature.reader.nativebody.ReaderNativeBodyPalette
+import io.legado.app.feature.reader.nativebody.ReaderNativeBodyView
+import io.legado.app.feature.reader.nativebody.ReaderNativeScrollOffsetDelegate
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -498,7 +505,11 @@ fun ReaderCanvasSurface(
     // 滚动偏移只在绘制期读取：拖拽/fling 帧零重组，只在 Canvas 里重画屏幕内可见内容
     // （对照 shutiao 的 contentOffset/可见行语义）。
     val scrollOffsetState = remember { mutableFloatStateOf(0f) }
-    var scrollOffset by scrollOffsetState
+    val nativeBodyBridge = remember { ReaderNativeBodyBridge() }
+    val scrollOffsetDelegate = remember(scrollOffsetState, nativeBodyBridge) {
+        ReaderNativeScrollOffsetDelegate(scrollOffsetState, nativeBodyBridge)
+    }
+    var scrollOffset by scrollOffsetDelegate
     // Shared with ScrollPageStack: warmed when a crossing publishes a new window so
     // the draw pass does not synchronously build text layout on the UI thread.
     // 每 4 页换桶前，预热会同时保留当前窗口、下一桶和前后预热页（最多约 15 页）；
@@ -594,7 +605,7 @@ fun ReaderCanvasSurface(
             if (localId != null && !motionActive) {
                 // 快速换向时常见“手指离开→再按下”的极短空隙；新内核在旧 32ms 停稳判定下
                 // 会提前提交页窗口，反而把换向打断。延长到 150ms，真正停稳后再同步页码。
-                delay(if (longScrollKernelActive()) 150L else 32L)
+                delay(ReaderScrollSettlePolicy.idleDelayMillis(longScrollKernelActive()))
                 val stillLocalId = localScrollWindow?.current?.id
                 if (!scrollMotionActive && !scrollDragActive && !readerTouchActive &&
                     stillLocalId == localId
@@ -1045,7 +1056,7 @@ fun ReaderCanvasSurface(
                     Animatable(startOffset).animateTo(
                         targetOffset,
                         tween(
-                            durationMillis = CHAPTER_BOUNDARY_SNAP_MILLIS,
+                            durationMillis = ReaderChapterBoundaryPolicy.SNAP_MILLIS,
                             easing = FastOutSlowInEasing,
                         ),
                     ) { scrollOffset = value }
@@ -1109,7 +1120,7 @@ fun ReaderCanvasSurface(
                         Animatable(startOffset).animateTo(
                             targetOffset,
                             tween(
-                                durationMillis = CHAPTER_BOUNDARY_SNAP_MILLIS,
+                                durationMillis = ReaderChapterBoundaryPolicy.SNAP_MILLIS,
                                 easing = FastOutSlowInEasing,
                             ),
                         ) { scrollOffset = value }
@@ -1688,10 +1699,7 @@ fun ReaderCanvasSurface(
                 var scrollChapterResistRawPx = 0f
                 var scrollChapterResistBoundaryPx = 0f
                 fun chapterBoundaryVisual(rawPx: Float): Float =
-                    minOf(
-                        rawPx * CHAPTER_BOUNDARY_RESISTANCE,
-                        CHAPTER_BOUNDARY_MAX_PULL_DP * density,
-                    )
+                    ReaderChapterBoundaryPolicy.visualOverscrollPx(rawPx, density)
                 var movedPastSlop = false
                 var longPressed = false
                 var selectionDragState = ReaderSelectionDragState()
@@ -2298,8 +2306,9 @@ fun ReaderCanvasSurface(
                                             } else {
                                                 proposed - boundary
                                             }
-                                            val currentRaw = currentOver.coerceAtLeast(0f) /
-                                                    CHAPTER_BOUNDARY_RESISTANCE
+                                            val currentRaw =
+                                                ReaderChapterBoundaryPolicy
+                                                    .rawDragPxForOverscroll(currentOver)
                                             val addedRaw = if (currentOver > 0f) {
                                                 if (direction == ReaderTurnDirection.NEXT) {
                                                     -delta
@@ -2407,7 +2416,11 @@ fun ReaderCanvasSurface(
                     val resistDirection = scrollChapterResistDirection
                     if (resistDirection != null) {
                         val raw = scrollChapterResistRawPx
-                        if (released && raw >= CHAPTER_BOUNDARY_SWITCH_DP * density) {
+                        if (released && ReaderChapterBoundaryPolicy.shouldSwitchOnRelease(
+                                raw,
+                                density,
+                            )
+                        ) {
                             scrollChapterResistDirection = null
                             scrollChapterResistRawPx = 0f
                             scrollChapterResistBoundaryPx = 0f
@@ -2436,7 +2449,8 @@ fun ReaderCanvasSurface(
                                     Animatable(start).animateTo(
                                         target,
                                         tween(
-                                            durationMillis = CHAPTER_BOUNDARY_RETURN_MILLIS,
+                                            durationMillis =
+                                                ReaderChapterBoundaryPolicy.RETURN_MILLIS,
                                             easing = FastOutSlowInEasing,
                                         ),
                                     ) { scrollOffset = value }
@@ -2703,6 +2717,7 @@ fun ReaderCanvasSurface(
                         }
                     },
                     externalWindowRevision = { longScrollWindow.revision },
+                    nativeBodyBridge = nativeBodyBridge,
                 )
                 if (chapterSwapSnapshotVisible) {
                     Canvas(Modifier.fillMaxSize()) {
@@ -3111,21 +3126,6 @@ private class ReaderScrollBoundaryReached : CancellationException()
 /** 旧 `ReadView.longPressTimeout`：长按判定的固定阈值（不是平台 `longPressTimeout`）。 */
 private const val LONG_PRESS_TIMEOUT_MILLIS = 600L
 
-/** 章末/章首阻力：手指越界位移的阻尼系数（1 = 跟手）。 */
-private const val CHAPTER_BOUNDARY_RESISTANCE = 0.18f
-
-/** 越过章边界后需要继续拖动的距离（dp，按阻尼前的原始位移计）才切换章节。 */
-private const val CHAPTER_BOUNDARY_SWITCH_DP = 120f
-
-/** 橡皮筋拉到极限后的最大位移（dp），继续拖也不会露出更多邻章内容。 */
-private const val CHAPTER_BOUNDARY_MAX_PULL_DP = 36f
-
-/** 松手未越过阻力位时，回弹到边界的时长。 */
-private const val CHAPTER_BOUNDARY_RETURN_MILLIS = 160
-
-/** 越过阻力位后，新章节页滑入到屏幕边缘的时长。 */
-private const val CHAPTER_BOUNDARY_SNAP_MILLIS = 220
-
 private data class ReaderChapterEndBoundary(
     val offsetPx: Float,
     val pagesToNextChapter: Int,
@@ -3227,6 +3227,9 @@ private data class ScrollPrewarmTrigger(
     val externalRevision: Long,
 )
 
+/** 开发期原生正文渲染开关；旧 Canvas 分支保留到功能回归完成后再删除。 */
+private const val USE_NATIVE_SCROLL_BODY = true
+
 @Composable
 private fun ScrollPageStack(
     redrawSignal: State<Long>,
@@ -3247,6 +3250,7 @@ private fun ScrollPageStack(
     externalPageList: (() -> List<ReaderPage>)? = null,
     /** 长窗口重新居中的版本号；只用于触发预热，不参与绘制内容相等比较。 */
     externalWindowRevision: () -> Long = { 0L },
+    nativeBodyBridge: ReaderNativeBodyBridge,
 ) {
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
     val castColorArgb = LegadoTheme.colorScheme.onSurface.toArgb()
@@ -3443,6 +3447,7 @@ private fun ScrollPageStack(
             .toSet()
         if (pageImages.keys.any { it !in windowImages }) {
             pageImages = pageImages.filterKeys { it in windowImages }
+            nativeBodyBridge.redraw()
         }
         // 预热含下下页：跨页后新进入窗口的 next 页就是上一窗口的 nextPlus，绘制数据
         // 早已就绪。数据构建放 Default 线程——跨页帧主线程对页数据零构建，只有重绘
@@ -3455,13 +3460,19 @@ private fun ScrollPageStack(
             val cachedSources = sources.mapNotNull { source ->
                 ReaderTextBackgroundLoader.cached(source)?.let { source to it }
             }.toMap()
-            if (cachedSources.isNotEmpty()) data.textBackgroundRevision.intValue++
+            if (cachedSources.isNotEmpty()) {
+                data.textBackgroundRevision.intValue++
+                nativeBodyBridge.redraw()
+            }
             val loadedSources = withContext(Dispatchers.IO) {
                 sources.mapNotNull { source ->
                     ReaderTextBackgroundLoader.load(source)?.let { source to it }
                 }.toMap()
             }
-            if (loadedSources.isNotEmpty()) data.textBackgroundRevision.intValue++
+            if (loadedSources.isNotEmpty()) {
+                data.textBackgroundRevision.intValue++
+                nativeBodyBridge.redraw()
+            }
         }
         warmPages.forEach { page ->
             page.elements.filterIsInstance<ReaderElement.Image>().forEach { element ->
@@ -3476,6 +3487,7 @@ private fun ScrollPageStack(
                 }
                 if (bitmap != null && pageImages[element] !== bitmap) {
                     pageImages = pageImages + (element to bitmap)
+                    nativeBodyBridge.redraw()
                 }
             }
         }
@@ -3577,13 +3589,52 @@ private fun ScrollPageStack(
             }
         }
     }
-    Canvas(
-        modifier = Modifier.fillMaxSize(),
-        onDraw = onDraw,
-    )
+    if (USE_NATIVE_SCROLL_BODY) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                ReaderNativeBodyView(context, cache).also { view ->
+                    nativeBodyBridge.attach(view)
+                }
+            },
+            update = { view ->
+                redrawSignal.value
+                val window = latestWindowProvider()
+                view.setPageLayout(
+                    pages = renderPagesState.value,
+                    currentPageTopOffsetPx = renderCurrentTopOffsetState.value,
+                    window = window,
+                )
+                view.setSelection(
+                    selection = latestSelectionProviderState.value.invoke(),
+                    previewStyle = selectionPreviewStyle,
+                )
+                view.setPalette(
+                    ReaderNativeBodyPalette(
+                        selectionColor = selection,
+                        readAloudColor = readAloud,
+                        solidBackground = solidBackground,
+                        castColorArgb = castColorArgb,
+                        castVariantArgb = castVariantArgb,
+                    ),
+                )
+                view.setImageProvider { element ->
+                    pageImages[element] ?: latestCachedImage(element)
+                }
+            },
+            onRelease = { view ->
+                nativeBodyBridge.detach(view)
+            },
+        )
+    } else {
+        Canvas(
+            modifier = Modifier.fillMaxSize(),
+            onDraw = onDraw,
+        )
+    }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageContent(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageContent(
     page: ReaderPage,
     data: ScrollPageDrawData,
     selection: Color,
@@ -4672,7 +4723,7 @@ fun ReaderBackgroundSurface(
 private fun Drawable.isolatedCopy(): Drawable =
     constantState?.newDrawable()?.mutate() ?: mutate()
 
-private fun ReaderPage.isSearchResult(text: ReaderElement.Text): Boolean {
+internal fun ReaderPage.isSearchResult(text: ReaderElement.Text): Boolean {
     val start = searchStart ?: return false
     val end = searchEndInclusive ?: return false
     if (text.emphasized != searchIsTitle) return false
