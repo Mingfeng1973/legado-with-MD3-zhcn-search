@@ -110,34 +110,57 @@ Page-window mechanics that must stay atomic:
   the existing `ScrollPageDrawCache` and page-image state; `scrollOffset` writes notify
   the View directly through `ReaderNativeScrollOffsetDelegate` instead of going through
   recomposition. Text-background and image prewarm completions explicitly invalidate the
-  View. Fixed background, page chrome and the Compose pointer/gesture loop still own their
-  existing paths.
+  View. Fixed background and page chrome remain Compose layers; in scroll mode the old
+  Compose pointer loop is no longer the touch owner.
 - The old Compose scroll draw closure and fallback switch have been removed; the
   AndroidView is the only continuous-scroll draw path. Compile-only CI on the WIP branch
-  succeeded after this removal. Remaining work: native gesture ownership, selection
-  handles/magnifier, Compose interop effects (haze/backdrop sampling, ancestor
-  alpha/transforms), fixed background/page chrome, and device frame/screenshot parity.
+  succeeded after this removal. Remaining work: full device verification of the native
+  gesture path, Compose interop effects (haze/backdrop sampling, ancestor alpha/transforms),
+  fixed background/page chrome, and device frame/screenshot parity.
 - Device smoke test on the installed debug variant: the test TXT opened in the original
   reader, the native body rendered text, accessibility scrolling advanced pages and
   updated the page indicator, and the original reader menu opened over it. Raw swipe/fling
-  quality and selection are still pending, as is the debug rebuild after removing the
-  prototype entry.
+  quality and selection are still pending after the prototype entry was removed.
 - The standalone prototype reader entry and Activity were removed after the device test
-  showed its chip covering native text. `ReaderNativeGestureRouter` now provides the raw
-  Activity-level touch dispatch point; no gesture session is installed yet, so all
-  events still use the original Compose path until the complete scroll-mode arbiter is
-  ported.
+  showed its chip covering native text. The final raw-touch owner is now the native body
+  View itself (`ReaderNativeBodyView`), not an Activity-level interceptor: this keeps
+  coordinates exact and lets Compose menus/overlays above the body keep intercepting
+  their own touches.
+- Inertial-flicker fix (debug-11, build run 51799627406): the native body now reads the
+  page list, current top offset and page window at draw time through providers instead
+  of only receiving them from AndroidView `update`. A user screen recording showed an
+  isolated single-frame wrong page at ~12.12s during a fling (neighbor frames were the
+  same page), which matched a one-frame page-window/offset mismatch. After installing
+  debug-11, the user confirmed a fling test no longer flashes. The removed prototype
+  chip is absent from this build.
+- Native scroll gesture port (compile-only run 51805612149; debug-12 build run
+  51806714722): `ReaderNativeBodyView` receives the raw `MotionEvent` stream, a remembered
+  runtime feeds immutable touch samples into one coroutine per gesture, and the existing
+  scroll-mode arbiter was ported to that event source. It covers tap zones/menu and
+  element actions, vertical scroll/fling, both local-window paths, chapter-boundary
+  resistance/snap, selection start/handle drag/magnifier/menu, bookmark pull and edge
+  brightness. In scroll mode the Compose `pointerInput` now returns immediately; paged
+  and curl modes keep the original Compose arbiter. The unused Activity
+  `ReaderNativeGestureRouter`/dispatch hook were removed. Debug-12 opened the original
+  reader with the native body; a real coordinate tap opened the reader menu and the
+  Compose close button closed it. Raw swipe/fling, long-press selection, handle drag,
+  bookmark and brightness still need manual device verification because the phone-control
+  tool refuses coordinate swipe/long-press injection in the reader.
 
 ## Native gesture ownership
 
-The continuous-scroll gesture arbiter currently lives inside the Compose
-`awaitEachGesture` block in `ReaderCanvasSurface`. Replacing raw touch ownership means
-porting the whole scroll-mode arbiter; it cannot be split into per-gesture native
-handlers without double-consuming events. The raw dispatch point is
-`MainActivity.dispatchTouchEvent` → `ReaderNativeGestureRouter`; a session is registered
-only for the scroll-mode reader surface with no menu/sheet owning input.
+The continuous-scroll gesture arbiter now receives raw touches from
+`ReaderNativeBodyView.onTouchEvent`. `ReaderCanvasSurface` owns a remembered
+`ReaderNativeGestureRuntime`; DOWN starts a coroutine, later samples go through a
+`Channel`, and the coroutine converts them into `ReaderRawPointerChange` events used by
+the ported arbiter. `ReaderCanvasSurface` keeps one `pointerInput` for mounted page/curl
+modes, but it returns immediately in scroll mode so the body View is the only scroll
+gesture owner. Compose overlays above the body (reader menu dismiss layer, selection
+popup, sheets) keep their own touch interception. An Activity-level interceptor was
+tried and removed because exact coordinates and overlay hit-testing are safer at the
+body View.
 
-Scroll-mode behaviours that must be covered before enabling a native session:
+Scroll-mode behaviours now routed through the native body (device verification checklist):
 
 - tap zones, menu toggle, double-tap and element-click/long-press actions;
 - vertical drag, release velocity, OverScroller fling, chapter-boundary resistance/snap,
@@ -148,10 +171,9 @@ Scroll-mode behaviours that must be covered before enabling a native session:
 - screen-edge brightness drag/cancel and HUD;
 - `onReaderInteraction`, `readerTouchActive`-dependent settle gates, accessibility
   scroll/turn semantics, and page-commit callbacks;
-- paged/curl modes must continue to use the original Compose arbiter until explicitly
-  migrated.
+- paged/curl modes continue to use the original Compose arbiter.
 
-The native session must consume a complete gesture once it claims it, deliver a cancel
-to Compose if it takes over mid-gesture, and keep the original page-window/selection
-geometry in sync. Do not remove the Compose pointer loop or switch the default until the
-full scroll-mode behaviour list passes device and regression tests.
+The native path must still preserve the page-window/selection geometry and the paged
+modes. The remaining gate is complete device verification of the checklist above plus
+regression coverage for selection, bookmark and brightness; the old Compose scroll
+branches in the shared pointer loop remain as reference until that verification passes.
