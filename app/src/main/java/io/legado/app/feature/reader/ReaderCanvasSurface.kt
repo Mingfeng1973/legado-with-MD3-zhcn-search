@@ -101,7 +101,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import android.view.WindowManager
-import android.view.ViewConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
@@ -349,14 +348,6 @@ fun ReaderCanvasSurface(
     }
     val animationScope = rememberCoroutineScope()
     val flingContext = LocalContext.current
-    // 长窗口内核的松手惯性对齐原生 ScrollView/静读天下：松手速度限幅，
-    // 且低于系统最小 fling 速度时不再强行起一段惯性（避免像“松手又被加了一下速度”）。
-    val flingMinimumVelocity = remember(flingContext) {
-        ViewConfiguration.get(flingContext).scaledMinimumFlingVelocity.toFloat()
-    }
-    val flingMaximumVelocity = remember(flingContext) {
-        ViewConfiguration.get(flingContext).scaledMaximumFlingVelocity.toFloat()
-    }
     val iosCurl = remember { IosCurlTurn() }
     var googleCurlReady by remember { mutableStateOf(false) }
     val curlDensity = LocalDensity.current.density
@@ -2460,14 +2451,10 @@ fun ReaderCanvasSurface(
                         // 触边界已在拖拽期间把偏移钳住，松手不再启动 fling（也不提示，
                         // 见 [reportScrollBoundary]）。
                         val rawVelocity = if (released) velocityTracker.calculateVelocity().y else 0f
-                        // 新内核不再套用测试调参的倍率/最小初速度，也按系统最大值限幅；
-                        // 这样松手时不会把测试参数带来的额外速度带进真实阅读。
+                        // 长窗口内核松手时只采用当前原始速度：不套测试倍率，不做最小/最大
+                        // 限幅，也不因为慢滑就把速度清零，避免松手瞬间手感被硬截断。
                         val velocity = if (longScrollKernelActive()) {
-                            val bounded = rawVelocity.coerceIn(
-                                -flingMaximumVelocity,
-                                flingMaximumVelocity,
-                            )
-                            if (kotlin.math.abs(bounded) >= flingMinimumVelocity) bounded else 0f
+                            if (rawVelocity.isFinite()) rawVelocity else 0f
                         } else if (FlingTuning.enabled &&
                             rawVelocity.isFinite() && kotlin.math.abs(rawVelocity) > 1f
                         ) {
