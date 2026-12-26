@@ -241,14 +241,10 @@ internal class ReaderNativeBodyView(
         val overscroll = maxOf(endOverscroll, startOverscroll)
         if (overscroll <= 0f) return ChapterRubberBand(1f, 0f)
 
-        val boostChapterEnd = endOverscroll >= startOverscroll
+        val isChapterEnd = endOverscroll >= startOverscroll
         return ChapterRubberBand(
-            scaleY = ReaderChapterBoundaryPolicy.rubberBandScale(
-                overscroll,
-                viewport,
-                atChapterEnd = boostChapterEnd,
-            ),
-            pivotY = if (boostChapterEnd) page.scrollExtentPx else 0f,
+            scaleY = ReaderChapterBoundaryPolicy.rubberBandScale(overscroll, viewport),
+            pivotY = if (isChapterEnd) page.scrollExtentPx else 0f,
         )
     }
 }

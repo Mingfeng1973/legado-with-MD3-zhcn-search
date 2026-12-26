@@ -12,11 +12,8 @@ internal object ReaderChapterBoundaryPolicy {
     const val MAX_PULL_DP = 36f
     const val RETURN_MILLIS = 160
     const val SNAP_MILLIS = 220
-    /** 章首向下拖时保留原来的纵向拉伸上限。 */
+    /** 章首/章末共用同一纵向拉伸上限。 */
     const val RUBBER_BAND_MAX_STRETCH = 0.08f
-    /** 章末向上拖时额外放大拉伸，避免章末回弹几乎看不出来。 */
-    const val CHAPTER_END_RUBBER_BAND_MAX_STRETCH = 0.20f
-    const val CHAPTER_END_RUBBER_BAND_GAIN = 3f
 
     fun visualOverscrollPx(rawDragPx: Float, density: Float): Float {
         if (rawDragPx <= 0f) return 0f
@@ -35,18 +32,9 @@ internal object ReaderChapterBoundaryPolicy {
      * 章末被拉住时，正文越是被往外拉，行距/行高越像橡皮筋一样被拉开；松手后
      * `scrollOffset` 回弹到边界，这里也会自然回到 1。
      */
-    fun rubberBandScale(
-        overscrollPx: Float,
-        viewportExtentPx: Float,
-        atChapterEnd: Boolean = false,
-    ): Float {
+    fun rubberBandScale(overscrollPx: Float, viewportExtentPx: Float): Float {
         if (overscrollPx <= 0f || viewportExtentPx <= 0f) return 1f
-        val ratio = overscrollPx / viewportExtentPx
-        return if (atChapterEnd) {
-            1f + (ratio * CHAPTER_END_RUBBER_BAND_GAIN)
-                .coerceAtMost(CHAPTER_END_RUBBER_BAND_MAX_STRETCH)
-        } else {
-            1f + ratio.coerceAtMost(RUBBER_BAND_MAX_STRETCH)
-        }
+        return 1f + (overscrollPx / viewportExtentPx)
+            .coerceAtMost(RUBBER_BAND_MAX_STRETCH)
     }
 }

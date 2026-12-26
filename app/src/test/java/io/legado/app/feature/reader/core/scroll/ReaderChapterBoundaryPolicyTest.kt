@@ -26,28 +26,14 @@ class ReaderChapterBoundaryPolicyTest {
     }
 
     @Test
-    fun chapterStartRubberBandKeepsOriginalScale() {
+    fun rubberBandScaleGrowsWithOverscrollAndIsCapped() {
         assertEquals(1f, ReaderChapterBoundaryPolicy.rubberBandScale(0f, 1000f), 0f)
         assertEquals(1.06f, ReaderChapterBoundaryPolicy.rubberBandScale(60f, 1000f), 0.001f)
         assertEquals(
             1f + ReaderChapterBoundaryPolicy.RUBBER_BAND_MAX_STRETCH,
-            ReaderChapterBoundaryPolicy.rubberBandScale(500f, 1000f, atChapterEnd = false),
+            ReaderChapterBoundaryPolicy.rubberBandScale(500f, 1000f),
             0.001f,
         )
         assertEquals(1f, ReaderChapterBoundaryPolicy.rubberBandScale(50f, 0f), 0f)
-    }
-
-    @Test
-    fun chapterEndRubberBandIsMoreVisibleAndCapped() {
-        assertEquals(
-            1.18f,
-            ReaderChapterBoundaryPolicy.rubberBandScale(60f, 1000f, atChapterEnd = true),
-            0.001f,
-        )
-        assertEquals(
-            1f + ReaderChapterBoundaryPolicy.CHAPTER_END_RUBBER_BAND_MAX_STRETCH,
-            ReaderChapterBoundaryPolicy.rubberBandScale(500f, 1000f, atChapterEnd = true),
-            0.001f,
-        )
     }
 }
