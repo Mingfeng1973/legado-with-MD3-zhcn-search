@@ -2,6 +2,7 @@ package io.legado.app.ui.book.read.sheet
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.widget.ImageView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -9,6 +10,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +37,7 @@ import io.legado.app.help.glide.OkHttpModelLoader
 import io.legado.app.model.ImageProvider
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
+import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
 import io.legado.app.ui.widget.image.PhotoView
 import io.legado.app.utils.ImageSaveUtils.saveImageToGallery
 import io.legado.app.utils.toastOnUi
@@ -188,6 +192,11 @@ fun PhotoSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         title = sheetTitle,
+        endSheetAction = SheetAction(
+            onClick = onDismissRequest,
+            icon = Icons.Default.Close,
+            contentDescription = stringResource(R.string.close),
+        ),
         // 禁用抽屉的上下拖拽手势，避免与 PhotoView 的双指缩放/单指平移抢触摸事件
         sheetGesturesEnabled = false,
         showDragHandle = false,
@@ -215,6 +224,8 @@ fun PhotoSheet(
                         PhotoView(ctx).apply {
                             setMaxScale(8f)
                             clampScaleToRange = true
+                            verticalSwipeZoomWhenFit = true
+                            setScaleType(ImageView.ScaleType.FIT_CENTER)
                             tag = targetSrc
                             loadImage(this, targetSrc)
                             // Long press to save

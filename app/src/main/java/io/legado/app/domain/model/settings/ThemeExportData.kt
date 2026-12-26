@@ -14,7 +14,7 @@ data class ThemeExportData(
     val customContrast: String = "Default",
     val launcherIcon: String = "ic_launcher",
     val isPredictiveBackEnabled: Boolean = true,
-    val fontScale: Int = 10,
+    val fontScale: Int = 14,
     val enableDeepPersonalization: Boolean = false,
     val cPrimary: Int = 0,
     val cNPrimary: Int = 0,

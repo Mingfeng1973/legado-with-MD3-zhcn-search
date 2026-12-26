@@ -1,6 +1,7 @@
 package io.legado.app.help.config
 
 import com.google.gson.Gson
+import io.legado.app.constant.PageAnim
 import io.legado.app.utils.INITIAL_GSON
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +18,11 @@ import org.junit.Test
 class ReadStyleConfigCompatTest {
 
     private val bareGson = Gson()
+
+    @Test
+    fun `新安装默认翻页动画为滚动`() {
+        assertEquals(PageAnim.scrollPageAnim, ReadBookConfig.Config().getPageAnim())
+    }
 
     @Test
     fun `原版 Legado shareReadConfig 缺失 MD3 字段时补齐安全默认值并保留原有值`() {

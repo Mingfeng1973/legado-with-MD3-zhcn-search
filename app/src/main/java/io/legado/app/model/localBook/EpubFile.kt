@@ -285,10 +285,7 @@ class EpubFile(var book: Book) {
         } else {
             upBookCover()
             val metadata = epubBook!!.metadata
-            book.name = metadata.firstTitle
-            if (book.name.isEmpty()) {
-                book.name = book.originName.replace(".epub", "")
-            }
+            book.name = resolveEpubBookTitle(metadata.titles, book.originName)
 
             if (metadata.authors.isNotEmpty()) {
                 val author =

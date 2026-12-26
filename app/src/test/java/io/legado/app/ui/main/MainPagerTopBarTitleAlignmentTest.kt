@@ -127,7 +127,9 @@ class MainPagerTopBarTitleAlignmentTest {
         RuntimeEnvironment.getApplication().injectAsAppCtx()
         compose.setContent {
             AppTheme(
-                AppUiConfiguration(appShell = AppShellSettings(composeEngine = "oxygen")),
+                AppUiConfiguration(
+                    appShell = AppShellSettings(composeEngine = "oxygen", fontScale = 10),
+                ),
                 darkTheme = false,
                 applyBackground = false,
             ) {

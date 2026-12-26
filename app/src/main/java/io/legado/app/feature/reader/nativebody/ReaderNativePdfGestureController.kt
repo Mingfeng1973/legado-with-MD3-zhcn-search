@@ -157,6 +157,57 @@ internal class ReaderNativePdfGestureController(
         smoothScrollToPage(target)
     }
 
+    /** 以双击点为锚点平滑缩放到目标倍数，而不是直接跳变 viewport。 */
+    fun smoothZoomTo(targetZoom: Float, anchorScreen: Offset) {
+        val layout = host.currentLayout()
+        val bounds = host.currentBounds()
+        if (bounds.width <= 0f || bounds.height <= 0f) return
+        val fromZoom = host.currentZoom()
+        val fromScroll = host.currentScroll()
+        if (abs(fromZoom - targetZoom) <= 0.001f) {
+            host.onSettled()
+            return
+        }
+        val horizontalLocked = host.isHorizontalPanLocked()
+        host.currentMotionJob()?.cancel()
+        val job = host.scope.launch {
+            try {
+                animate(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 320,
+                        easing = FastOutSlowInEasing,
+                    ),
+                ) { fraction, _ ->
+                    val zoom = fromZoom + (targetZoom - fromZoom) * fraction
+                    val changed = PdfContinuousGeometry.zoomTo(
+                        layout = layout,
+                        bounds = bounds,
+                        zoom = fromZoom,
+                        scroll = fromScroll,
+                        targetZoom = zoom,
+                        anchorScreen = anchorScreen,
+                    )
+                    val newScroll = if (horizontalLocked) {
+                        PdfContinuousGeometry.clampScroll(
+                            changed.second.copy(x = fromScroll.x),
+                            layout,
+                            zoom,
+                            bounds,
+                        )
+                    } else {
+                        changed.second
+                    }
+                    host.applyViewport(zoom, newScroll)
+                }
+            } finally {
+                host.onSettled()
+            }
+        }
+        host.updateMotionJob(job)
+    }
+
     private fun cancelPendingTap() {
         pendingTapJob?.cancel()
         pendingTapJob = null
@@ -505,35 +556,13 @@ internal class ReaderNativePdfGestureController(
             if (!moved && !multiTouch && totalDrag <= PDF_TAP_SLOP_PX) {
                 if (doubleTapCandidate) {
                     lastTapAt = 0L
-                    val layout = host.currentLayout()
-                    val bounds = host.currentBounds()
                     val zoom = host.currentZoom()
-                    val scroll = host.currentScroll()
                     val targetZoom = if (zoom > 1.05f) {
                         1f
                     } else {
                         PdfContinuousGeometry.DOUBLE_TAP_ZOOM
                     }
-                    val changed = PdfContinuousGeometry.zoomTo(
-                        layout = layout,
-                        bounds = bounds,
-                        zoom = zoom,
-                        scroll = scroll,
-                        targetZoom = targetZoom,
-                        anchorScreen = down.position,
-                    )
-                    val newScroll = if (host.isHorizontalPanLocked()) {
-                        PdfContinuousGeometry.clampScroll(
-                            changed.second.copy(x = scroll.x),
-                            layout,
-                            changed.first,
-                            bounds,
-                        )
-                    } else {
-                        changed.second
-                    }
-                    host.applyViewport(changed.first, newScroll)
-                    host.onSettled()
+                    smoothZoomTo(targetZoom, down.position)
                 } else {
                     lastTapAt = System.currentTimeMillis()
                     scheduleTap(PendingTap(down.position, width, height))

@@ -139,6 +139,10 @@ private fun AppThemeActual(
                 labelContainerColor = if (customColors.labelContainer != 0) Color(customColors.labelContainer) else Color(0xFFF7F2FA)
             )
             generateColorScheme(userPalette, effectiveDarkTheme)
+                .applyPureBlackIfNeeded(
+                    darkTheme = effectiveDarkTheme,
+                    isPureBlack = isPureBlack,
+                )
         } else {
             val customSeedColor = if (effectiveDarkTheme) customNightPrimary else customPrimary
             ThemeEngine.getColorScheme(

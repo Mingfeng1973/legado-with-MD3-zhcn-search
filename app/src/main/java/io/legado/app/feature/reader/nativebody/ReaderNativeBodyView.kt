@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.View
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -18,6 +19,7 @@ import io.legado.app.feature.reader.core.model.ReaderElement
 import io.legado.app.feature.reader.core.model.ReaderPage
 import io.legado.app.feature.reader.core.model.ReaderPageWindow
 import io.legado.app.feature.reader.core.model.contentClipRect
+import io.legado.app.feature.reader.core.scroll.ReaderChapterBoundaryPolicy
 import io.legado.app.feature.reader.core.selection.ReaderSelection
 import io.legado.app.feature.reader.core.selection.mergeSelectionBounds
 import io.legado.app.feature.reader.drawScrollPageContent
@@ -29,6 +31,11 @@ internal data class ReaderNativeBodyPalette(
     val solidBackground: Color?,
     val castColorArgb: Int,
     val castVariantArgb: Int,
+)
+
+private data class ChapterRubberBand(
+    val scaleY: Float,
+    val pivotY: Float,
 )
 
 /**
@@ -52,6 +59,7 @@ internal class ReaderNativeBodyView(
     private var palette: ReaderNativeBodyPalette? = null
     private var imageProvider: (ReaderElement.Image) -> Bitmap? = { null }
     private var gestureHandler: ReaderNativeBodyGestureHandler? = null
+    private var chapterRubberBandActiveProvider: () -> Boolean = { false }
 
     init {
         isClickable = false
@@ -73,6 +81,12 @@ internal class ReaderNativeBodyView(
     fun setGestureHandler(handler: ReaderNativeBodyGestureHandler?) {
         gestureHandler = handler
         isClickable = handler != null
+    }
+
+    /** 只有用户拖动/章边界回弹/跨章滑入期间才启用橡皮筋拉伸，定位跳转不算。 */
+    fun setChapterRubberBandActiveProvider(provider: () -> Boolean) {
+        chapterRubberBandActiveProvider = provider
+        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -160,7 +174,17 @@ internal class ReaderNativeBodyView(
                     } else {
                         emptyList()
                     }
-                    withTransform({ translate(0f, placement.topPx) }) {
+                    val rubberBand = chapterRubberBand(page, pageWindow, scrollOffsetPx)
+                    withTransform({
+                        translate(0f, placement.topPx)
+                        if (rubberBand.scaleY != 1f) {
+                            scale(
+                                scaleX = 1f,
+                                scaleY = rubberBand.scaleY,
+                                pivot = Offset(0f, rubberBand.pivotY),
+                            )
+                        }
+                    }) {
                         drawScrollPageContent(
                             page = page,
                             data = data,
@@ -183,5 +207,42 @@ internal class ReaderNativeBodyView(
         } finally {
             if (clip != null) canvas.restore()
         }
+    }
+
+    /**
+     * 章末/章首阻力时给当前页一点纵向”橡皮筋“拉伸：越被往外拉，行距越像被拉大。
+     * 拉伸系数只由越界量和实时 scrollOffset 推导，回弹动画归零后行距自然恢复。
+     */
+    private fun chapterRubberBand(
+        page: ReaderPage,
+        window: ReaderPageWindow?,
+        scrollOffsetPx: Float,
+    ): ChapterRubberBand {
+        if (!chapterRubberBandActiveProvider()) return ChapterRubberBand(1f, 0f)
+        val current = window?.current ?: return ChapterRubberBand(1f, 0f)
+        if (page.id != current.id || page.isPlaceholder) return ChapterRubberBand(1f, 0f)
+        val viewport = (page.contentBottomPx - page.contentTopPx).coerceAtLeast(1f)
+        val atChapterEnd =
+            window.next == null || window.next?.id?.chapterIndex != page.id.chapterIndex
+        val atChapterStart =
+            window.previous == null || window.previous?.id?.chapterIndex != page.id.chapterIndex
+        val endBoundary = minOf(0f, viewport - page.scrollExtentPx)
+        val endOverscroll = if (atChapterEnd) {
+            (endBoundary - scrollOffsetPx).coerceAtLeast(0f)
+        } else {
+            0f
+        }
+        val startOverscroll = if (atChapterStart) {
+            scrollOffsetPx.coerceAtLeast(0f)
+        } else {
+            0f
+        }
+        val overscroll = maxOf(endOverscroll, startOverscroll)
+        if (overscroll <= 0f) return ChapterRubberBand(1f, 0f)
+
+        return ChapterRubberBand(
+            scaleY = ReaderChapterBoundaryPolicy.rubberBandScale(overscroll, viewport),
+            pivotY = if (endOverscroll >= startOverscroll) page.scrollExtentPx else 0f,
+        )
     }
 }

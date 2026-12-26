@@ -460,7 +460,7 @@ class ReadBookController(
     private val _composeSelectionExtensions = MutableSharedFlow<ReaderSelection>(extraBufferCapacity = 1)
     val composeSelectionExtensions = _composeSelectionExtensions.asSharedFlow()
 
-    /** 宿主要求画布建立选区（全文搜索命中），对照旧 View 的"搜索结果即真选区"。 */
+    /** 通知画布定位全文搜索命中；高亮由页面搜索范围字段绘制，不再创建可交互选区。 */
     private val _composeSelections = MutableSharedFlow<ReaderSelection>(extraBufferCapacity = 4)
     val composeSelections = _composeSelections.asSharedFlow()
 
@@ -1367,9 +1367,8 @@ class ReadBookController(
                 ReaderPageNavigator.locate(pages, result.chapterIndex, bodyPosition)
             )
         }
-        // 旧 View 的全文搜索命中是一次**真选区**（`isSelectingSearchResult` + selectStart/End +
-        // `isTextSelected = true`）：有手柄、可拖动、弹出选区菜单。窗口发布之后再推给画布，
-        // 让它能按新窗口算锚点。
+        // 全文搜索命中通过页面的 searchStart/End 高亮，并推给画布完成下三分之一定位修正；
+        // 这里不再创建可交互选区，避免弹出文本选择浮动条遮住搜索结果切换按钮。
         _composeSelections.tryEmit(selection)
     }
 
