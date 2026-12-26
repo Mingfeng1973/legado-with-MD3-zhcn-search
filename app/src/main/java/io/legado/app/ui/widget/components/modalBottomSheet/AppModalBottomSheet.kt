@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -180,8 +179,6 @@ fun AppModalBottomSheet(
     animateContentSize: Boolean = true,
     contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.modalWindowInsets },
     contentPaddingEnabled: Boolean = true,
-    /** 图片预览等需要真正占满窗口的抽屉内容；使用 100% 高度与直角。 */
-    fullWindow: Boolean = false,
     sheetGesturesEnabled: Boolean = true,
     showDragHandle: Boolean = true,
     showSheetBorder: Boolean = true,
@@ -409,7 +406,7 @@ fun AppModalBottomSheet(
                 val density = LocalDensity.current
                 val maxHeight = with(density) {
                     val containerHeight = LocalWindowInfo.current.containerSize.height.toDp()
-                    if (fullWindow) containerHeight else containerHeight * 0.8f
+                    containerHeight * 0.8f
                 }
 
                 MaterialExpressiveTheme(
@@ -421,11 +418,7 @@ fun AppModalBottomSheet(
                     ModalBottomSheet(
                         onDismissRequest = onDismissRequest,
                         sheetState = sheetState,
-                        shape = when {
-                            fullWindow -> RectangleShape
-                            isMochi -> MochiModalTopShape
-                            else -> BottomSheetDefaults.ExpandedShape
-                        },
+                        shape = if (isMochi) MochiModalTopShape else BottomSheetDefaults.ExpandedShape,
                         containerColor = sheetContainerColor,
                         contentColor = sheetContentColor,
                         dragHandle = if (showDragHandle) {
@@ -850,8 +843,6 @@ fun <T> AppModalBottomSheet(
     endSheetActions: ImmutableList<SheetAction> = persistentListOf(),
     animateContentSize: Boolean = true,
     contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.modalWindowInsets },
-    contentPaddingEnabled: Boolean = true,
-    fullWindow: Boolean = false,
     sheetGesturesEnabled: Boolean = true,
     mochiLayout: MochiSheetLayout = MochiSheetLayout.HalfScreen,
     windowPresentation: Boolean = false,
@@ -875,8 +866,6 @@ fun <T> AppModalBottomSheet(
         endSheetActions = endSheetActions,
         animateContentSize = animateContentSize,
         contentWindowInsets = contentWindowInsets,
-        contentPaddingEnabled = contentPaddingEnabled,
-        fullWindow = fullWindow,
         sheetGesturesEnabled = sheetGesturesEnabled,
         mochiLayout = mochiLayout,
         windowPresentation = windowPresentation,

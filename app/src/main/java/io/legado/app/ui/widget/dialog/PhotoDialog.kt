@@ -2,12 +2,11 @@ package io.legado.app.ui.widget.dialog
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy
 import com.bumptech.glide.request.RequestOptions
@@ -42,12 +41,7 @@ class PhotoDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_photo_view) 
         super.onStart()
         val sheet = dialog
             ?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
-        sheet?.layoutParams?.apply {
-            width = ViewGroup.LayoutParams.MATCH_PARENT
-            height = ViewGroup.LayoutParams.MATCH_PARENT
-        }
-        // 图片预览应真正铺满窗口，不能留下底部抽屉的圆角/四周底色。
-        sheet?.background = ColorDrawable(Color.BLACK)
+        sheet?.layoutParams?.height = ViewGroup.LayoutParams.MATCH_PARENT
     }
 
     private val binding by viewBinding(DialogPhotoViewBinding::bind)
@@ -57,6 +51,7 @@ class PhotoDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_photo_view) 
         val arguments = arguments ?: return
         val src = arguments.getString("src") ?: return
         binding.photoView.verticalSwipeZoomWhenFit = true
+        binding.photoView.setScaleType(ImageView.ScaleType.FIT_CENTER)
         ImageProvider.get(src)?.let {
             binding.photoView.setImageBitmap(it)
             return

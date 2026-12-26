@@ -337,8 +337,14 @@ class PhotoView @JvmOverloads constructor(
     }
 
     private fun initFitCenter() {
-        if (mImgRect.width() < mWidgetRect.width()) {
-            mScale = mWidgetRect.width() / mImgRect.width()
+        if (mImgRect.width() <= 0f || mImgRect.height() <= 0f) return
+        // FIT_CENTER 应按宽度或高度等比放到最大，而不是只按宽度铺满；
+        // 小图也需要放大到至少贴住窗口的一条边，避免预览里大片空白。
+        val scaleX = mWidgetRect.width() / mImgRect.width()
+        val scaleY = mWidgetRect.height() / mImgRect.height()
+        val scale = if (scaleX < scaleY) scaleX else scaleY
+        if (scale > 1.001f) {
+            mScale = scale
             mAnimMatrix.postScale(mScale, mScale, mScreenCenter.x, mScreenCenter.y)
             executeTranslate()
             resetBase()

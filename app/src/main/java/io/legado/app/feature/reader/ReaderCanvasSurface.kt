@@ -289,7 +289,7 @@ fun ReaderCanvasSurface(
     externalPageTurns: Flow<ReaderTurnDirection>,
     externalSelectionCancels: Flow<Unit>,
     externalSelectionExtensions: Flow<ReaderSelection>,
-    /** 宿主要求建立选区（全文搜索命中）：旧 View 的命中就是一次真选区，带手柄与菜单。 */
+    /** 全文搜索命中信号：只驱动搜索高亮/定位，不创建可交互选区或文本选择菜单。 */
     externalSelections: Flow<ReaderSelection>,
     onVisibleBodyTextPositionProvider: ((() -> ReaderVisibleTextPosition?)?) -> Unit,
     edgeBrightnessEnabled: Boolean = true,
@@ -1389,14 +1389,15 @@ fun ReaderCanvasSurface(
     }
     LaunchedEffect(externalSelections) {
         externalSelections.collect { selection ->
-            // 旧 View 的搜索结果即真选区：建选区、带手柄，并按当前窗口弹一次选区菜单。
+            // 搜索命中只作为定位/高亮信号；不要建立可交互选区，否则文本选择浮动条会
+            // 盖住搜索结果左右切换按钮。
             clearSelectionForPageChange(ReaderPageChangeOrigin.PROGRAMMATIC)
-            textSelection = selection
+            textSelection = null
             pendingSearchReveal = selection
             selectionMagnifierSource = null
             selectionDragHandleCenter = null
             selectionDragEndpoint = null
-            showSelectionMenu(selection, latestPages)
+            dismissSelectionMenu()
         }
     }
     LaunchedEffect(hostPages) {
@@ -1514,7 +1515,7 @@ fun ReaderCanvasSurface(
         transitionMode,
     ) {
         val pending = pendingSearchReveal ?: return@LaunchedEffect
-        if (textSelection != pending) {
+        if (textSelection != null) {
             pendingSearchReveal = null
             return@LaunchedEffect
         }
@@ -1552,10 +1553,6 @@ fun ReaderCanvasSurface(
         )
         if (nextOffset != null) {
             scrollOffset = nextOffset
-            // 选区和选区菜单按滚动后的位置重新锚定，避免命中上移后菜单停在旧位置。
-            if (selectionMenuVisible) {
-                showSelectionMenu(pending, window)
-            }
         }
         pendingSearchReveal = null
     }
