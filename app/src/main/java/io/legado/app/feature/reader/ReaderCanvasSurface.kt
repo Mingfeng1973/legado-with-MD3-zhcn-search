@@ -667,7 +667,7 @@ fun ReaderCanvasSurface(
         }
     }
     var textSelection by remember { mutableStateOf<ReaderSelection?>(null) }
-    /** 全文搜索命中的落点修正：等目标窗口到位后，若命中在下三分之一则上移。 */
+    /** 全文搜索命中的落点修正：等目标窗口到位后，把落在视口外或下三分之一的命中移回安全区。 */
     var pendingSearchReveal by remember { mutableStateOf<ReaderSelection?>(null) }
     // API 28+ 的平台放大镜直接采样当前 Compose View；未指定 sourceCenter 时会立即隐藏。
     // 采样点始终是正在移动的文字端点，而不是被把手遮挡的手指位置。
@@ -1544,10 +1544,12 @@ fun ReaderCanvasSurface(
         } else {
             minOf(0f, contentHeight - page.scrollExtentPx)
         }
-        val nextOffset = ReaderSearchRevealPolicy.scrollOffsetForLowerThirdHit(
+        // 用当前页固定的视口内容带，而不是 scrollOffset + contentTop：切换结果时
+        // 同一页可能还带着上一次的滚动偏移，命中在上方时不能继续按滚动后的区域判断。
+        val nextOffset = ReaderSearchRevealPolicy.scrollOffsetToReveal(
             hitCenterY = hitCenterY,
-            contentTopY = scrollOffset + page.contentTopPx,
-            contentBottomY = scrollOffset + page.contentBottomPx,
+            contentTopY = page.contentTopPx,
+            contentBottomY = page.contentBottomPx,
             currentScrollOffset = scrollOffset,
             minScrollOffset = minOffset,
         )
