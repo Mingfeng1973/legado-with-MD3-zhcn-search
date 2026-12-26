@@ -1,18 +1,22 @@
 package io.legado.app.feature.opds.model
 
+import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import splitties.init.injectAsAppCtx
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(application = Application::class, sdk = [34])
 class OpdsParserTest {
 
     @Test
     fun `cbeta glyph tags do not break search feed parsing`() {
+        RuntimeEnvironment.getApplication().injectAsAppCtx()
         val xml = """
             <?xml version='1.0' encoding='UTF-8' ?>
             <feed xmlns="https://www.w3.org/2005/Atom">
