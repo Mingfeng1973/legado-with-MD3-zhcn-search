@@ -24,6 +24,7 @@ import io.legado.app.feature.reader.core.selection.ReaderSelection
 import io.legado.app.feature.reader.core.selection.mergeSelectionBounds
 import io.legado.app.feature.reader.drawScrollPageContent
 import io.legado.app.feature.reader.isSearchResult
+import io.legado.app.feature.reader.readerChapterEndBoundaryOffset
 
 internal data class ReaderNativeBodyPalette(
     val selectionColor: Color,
@@ -222,12 +223,12 @@ internal class ReaderNativeBodyView(
         val current = window?.current ?: return ChapterRubberBand(1f, 0f)
         if (page.id != current.id || page.isPlaceholder) return ChapterRubberBand(1f, 0f)
         val viewport = (page.contentBottomPx - page.contentTopPx).coerceAtLeast(1f)
-        val atChapterEnd =
-            window.next == null || window.next?.id?.chapterIndex != page.id.chapterIndex
         val atChapterStart =
             window.previous == null || window.previous?.id?.chapterIndex != page.id.chapterIndex
-        val endBoundary = minOf(0f, viewport - page.scrollExtentPx)
-        val endOverscroll = if (atChapterEnd) {
+        // 与手势层共用真实的章末阻力边界：本章最后一页较短时，页窗的下一槽仍可能是
+        // 本章末页而不是下一章，只比较 chapterIndex 会漏掉这种章末上拉。
+        val endBoundary = readerChapterEndBoundaryOffset(window, page, viewport)
+        val endOverscroll = if (!endBoundary.isNaN()) {
             (endBoundary - scrollOffsetPx).coerceAtLeast(0f)
         } else {
             0f
