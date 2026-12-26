@@ -423,7 +423,9 @@ class MochiOverlaysAndBarsTest {
         val app = RuntimeEnvironment.getApplication().also { it.injectAsAppCtx() }
         val target = requireNotNull(SettingsSearchCatalog.find("theme.compose_engine"))
         val material = app.resources.getStringArray(R.array.composeEngine).first()
-        val shell = mutableStateOf(AppShellSettings(composeEngine = "mochi"))
+        val shell = mutableStateOf(
+            AppShellSettings(composeEngine = "mochi", fontScale = 10),
+        )
         compose.setContent {
             AppTheme(AppUiConfiguration(appShell = shell.value)) {
                 SettingsSearchTargetScope(target) {

@@ -405,7 +405,11 @@ class AppThemeEngineTest {
         val checked = mutableStateOf(false)
         val changes = mutableListOf<Boolean>()
         compose.setContent {
-            AppTheme(AppUiConfiguration(appShell = AppShellSettings(composeEngine = "coui"))) {
+            AppTheme(
+                AppUiConfiguration(
+                    appShell = AppShellSettings(composeEngine = "coui", fontScale = 10),
+                )
+            ) {
                 SwitchSettingItem("Reading hints", checked = checked.value) {
                     checked.value = it
                     changes += it
