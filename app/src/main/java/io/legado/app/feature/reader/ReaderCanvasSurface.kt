@@ -3870,7 +3870,7 @@ private data class ReaderChapterEndBoundary(
  *
  * 热路径（拖动/惯性每帧）用这个无对象分配的重载；需要页数时才用 [readerChapterEndBoundary]。
  */
-private fun readerChapterEndBoundaryOffset(
+internal fun readerChapterEndBoundaryOffset(
     window: ReaderPageWindow,
     page: ReaderPage,
     viewportExtentPx: Float,
