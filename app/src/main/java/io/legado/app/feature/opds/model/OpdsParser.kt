@@ -37,6 +37,14 @@ object OpdsParser {
     private const val REL_THUMBNAIL = "http://opds-spec.org/image/thumbnail"
     private const val REL_SEARCH = "search"
 
+    /**
+     * CBETA 部分搜索结果会在标题/作者中夹带缺字标记，例如 `<g ref=#CB00215/>`。
+     * 这些标记的属性没有引号，而且嵌在文本节点里，KXmlParser 会直接报
+     * "attr value delimiter missing"。OPDS 列表不渲染这些缺字字形，解析前去掉标签、
+     * 保留其余文字即可。
+     */
+    private val GLYPH_TAG = Regex("</?g\\b[^>]*>")
+
     fun parse(xml: String, baseUrl: String? = null): OpdsFeed {
         fun resolve(href: String): String {
             if (href.isBlank()) return href
@@ -46,10 +54,11 @@ object OpdsParser {
             }
         }
 
+        val normalizedXml = xml.replace(GLYPH_TAG, "")
         val factory = XmlPullParserFactory.newInstance()
         factory.isNamespaceAware = false
         val parser = factory.newPullParser()
-        parser.setInput(StringReader(xml))
+        parser.setInput(StringReader(normalizedXml))
 
         var feedTitle = ""
         var searchTemplate: String? = null

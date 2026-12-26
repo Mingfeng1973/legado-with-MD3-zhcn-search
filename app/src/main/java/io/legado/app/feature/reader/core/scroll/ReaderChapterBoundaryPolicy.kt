@@ -10,10 +10,12 @@ internal object ReaderChapterBoundaryPolicy {
     const val RESISTANCE = 0.18f
     const val SWITCH_DP = 120f
     const val MAX_PULL_DP = 36f
-    const val RETURN_MILLIS = 160
+    const val RETURN_MILLIS = 220
     const val SNAP_MILLIS = 220
     /** 章末/章首阻力时正文最多纵向拉伸的比例。 */
-    const val RUBBER_BAND_MAX_STRETCH = 0.08f
+    const val RUBBER_BAND_MAX_STRETCH = 0.20f
+    /** 同样越界量下把拉伸放大，避免拖到章末阻力时几乎看不出来。 */
+    const val RUBBER_BAND_GAIN = 3f
 
     fun visualOverscrollPx(rawDragPx: Float, density: Float): Float {
         if (rawDragPx <= 0f) return 0f
@@ -34,7 +36,7 @@ internal object ReaderChapterBoundaryPolicy {
      */
     fun rubberBandScale(overscrollPx: Float, viewportExtentPx: Float): Float {
         if (overscrollPx <= 0f || viewportExtentPx <= 0f) return 1f
-        return 1f + (overscrollPx / viewportExtentPx)
+        return 1f + (overscrollPx / viewportExtentPx * RUBBER_BAND_GAIN)
             .coerceAtMost(RUBBER_BAND_MAX_STRETCH)
     }
 }

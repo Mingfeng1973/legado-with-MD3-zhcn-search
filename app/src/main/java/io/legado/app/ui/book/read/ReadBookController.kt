@@ -1367,7 +1367,7 @@ class ReadBookController(
                 ReaderPageNavigator.locate(pages, result.chapterIndex, bodyPosition)
             )
         }
-        // 全文搜索命中通过页面的 searchStart/End 高亮，并推给画布完成下三分之一定位修正；
+        // 全文搜索命中通过页面的 searchStart/End 高亮，并推给画布完成可见区定位修正；
         // 这里不再创建可交互选区，避免弹出文本选择浮动条遮住搜索结果切换按钮。
         _composeSelections.tryEmit(selection)
     }
@@ -2759,8 +2759,6 @@ class ReadBookController(
                     resolveSearchNavigation(effect, currentInput)
                     publishReaderPageWindow()
                 } else {
-                    // 定位只对本次跳章有效；openChapter 成功仍未消费时放弃，
-                    // 避免挂起导航在用户之后主动进入同一章时劫持阅读位置。
                     // 与老 View 实现一致，章节就绪后在这里兜底定位一次：即便本次章节输入
                     // 早于 pendingSearchNavigation 发布（readerChapterInputChanged 已经错过），
                     // 也能落在搜索词上。
@@ -2770,11 +2768,22 @@ class ReadBookController(
                         // after the cached chapter input has been published.
                         0,
                     ) {
-                        pendingSearchNavigation?.let { navigation ->
-                            pendingSearchNavigation = null
-                            ReadBook.readerChapterInputWindow.current
-                                ?.takeIf { it.chapter.index == navigation.result.chapterIndex }
-                                ?.let { resolveSearchNavigation(navigation, it) }
+                        // 旧章节的加载回调可能晚于新的切结果请求到达。只有仍是本次请求时才消费，
+                        // 避免上一章的旧回调把最新 pending 清空、造成结果没有落在窗口内；本次请求
+                        // 走到了加载结束却拿不到目标章节输入时，再按原行为放弃，避免之后劫持阅读位置。
+                        if (pendingSearchNavigation === effect) {
+                            val navigation = pendingSearchNavigation
+                            val input = navigation?.let { pending ->
+                                ReadBook.readerChapterInputWindow.current
+                                    ?.takeIf { chapter ->
+                                        chapter.chapter.index == pending.result.chapterIndex
+                                    }
+                            }
+                            if (navigation != null && input != null) {
+                                resolveSearchNavigation(navigation, input)
+                            } else {
+                                pendingSearchNavigation = null
+                            }
                         }
                     }
                 }
