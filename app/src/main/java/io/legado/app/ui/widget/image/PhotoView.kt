@@ -1283,21 +1283,49 @@ class PhotoView @JvmOverloads constructor(
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             mTranslate.stop()
-            val from: Float
-            val to: Float
+            val currentScale = mScale
+            val oldCenterX = mScaleCenter.x
+            val oldCenterY = mScaleCenter.y
+            val oldTranslateX = mTranslateX.toFloat()
+            val oldTranslateY = mTranslateY.toFloat()
             val imgCx = mImgRect.left + mImgRect.width() / 2
             val imgCy = mImgRect.top + mImgRect.height() / 2
+            val targetScale = photoDoubleTapTargetScale(currentScale, mMaxScale)
+
+            // 从已放大的状态继续双击时，先把当前画面等效换算到"以本次双击点为中心"
+            // 的表示（画面不跳），再按同一比例动画缩放和平移，这样第二级也保持双击点不动。
+            if (currentScale > 1.01f && targetScale > 1.01f) {
+                val startTranslationX =
+                    oldTranslateX + (1f - currentScale) * (oldCenterX - e.x)
+                val startTranslationY =
+                    oldTranslateY + (1f - currentScale) * (oldCenterY - e.y)
+                val targetTranslationX = startTranslationX * (targetScale / currentScale)
+                val targetTranslationY = startTranslationY * (targetScale / currentScale)
+                val startX = startTranslationX.roundToInt()
+                val startY = startTranslationY.roundToInt()
+                val endX = targetTranslationX.roundToInt()
+                val endY = targetTranslationY.roundToInt()
+
+                mScaleCenter[e.x] = e.y
+                mRotateCenter[imgCx] = imgCy
+                mTranslateX = startX
+                mTranslateY = startY
+                mTranslate.withTranslate(0, 0, endX - startX, endY - startY)
+                mTranslate.withScale(currentScale, targetScale)
+                mTranslate.start()
+                return false
+            }
+
+            val from = currentScale
+            val to = targetScale
             mRotateCenter[imgCx] = imgCy
             mTranslateX = 0
             mTranslateY = 0
-            val targetScale = photoDoubleTapTargetScale(mScale, mMaxScale)
             if (targetScale > 1.01f) {
                 mScaleCenter[e.x] = e.y
             } else {
                 mScaleCenter[imgCx] = imgCy
             }
-            from = mScale
-            to = targetScale
             mTmpMatrix.reset()
             mTmpMatrix.postTranslate(-mBaseRect.left, -mBaseRect.top)
             mTmpMatrix.postTranslate(mRotateCenter.x, mRotateCenter.y)

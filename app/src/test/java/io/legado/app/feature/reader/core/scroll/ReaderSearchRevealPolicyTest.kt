@@ -16,7 +16,7 @@ class ReaderSearchRevealPolicyTest {
                 contentBottomY = 900f,
                 currentScrollOffset = 0f,
                 minScrollOffset = -2000f,
-            ),
+            )!!,
             0.001f,
         )
     }
@@ -44,7 +44,7 @@ class ReaderSearchRevealPolicyTest {
                 contentBottomY = 900f,
                 currentScrollOffset = 0f,
                 minScrollOffset = -300f,
-            ),
+            )!!,
             0.001f,
         )
     }
