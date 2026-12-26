@@ -70,6 +70,8 @@ class PhotoView @JvmOverloads constructor(
     var isEnable = true
     /** true 时双指缩放会实时停在 [1, mMaxScale]，松手不再出现越界回弹。 */
     var clampScaleToRange = false
+    /** 未放大时单指上下滑动缩放图片；放大后单指拖动仍保持平移。 */
+    var verticalSwipeZoomWhenFit = false
     /** 1 倍状态下单指横向滑动回调：+1 下一张，-1 上一张；放大后不触发。 */
     var onHorizontalSwipe: ((Int) -> Unit)? = null
 
@@ -79,8 +81,9 @@ class PhotoView @JvmOverloads constructor(
     private var mAdjustViewBounds = false
 
     // 当前是否处于放大状态
-    private var isZoonUp = false
     private var canRotate = false
+    private var verticalSwipeZoomActive = false
+    private var verticalSwipeZoomStartY = 0f
 
     private var imgLargeWidth = false
     private var imgLargeHeight = false
@@ -245,7 +248,6 @@ class PhotoView @JvmOverloads constructor(
         if (!isKnowSize) return
         mBaseMatrix.reset()
         mAnimMatrix.reset()
-        isZoonUp = false
         val img = drawable
         val w = width
         val h = height
@@ -482,7 +484,10 @@ class PhotoView @JvmOverloads constructor(
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         return if (isEnable) {
             val action = event.actionMasked
-            if (event.pointerCount >= 2) hasMultiTouch = true
+            if (event.pointerCount >= 2) {
+                hasMultiTouch = true
+                verticalSwipeZoomActive = false
+            }
             mDetector.onTouchEvent(event)
             if (isRotateEnable) {
                 mRotateDetector.onTouchEvent(event)
@@ -544,6 +549,7 @@ class PhotoView @JvmOverloads constructor(
         mTmpMatrix.mapRect(mTmpRect, mBaseRect)
         doTranslateReset(mTmpRect)
         mTranslate.start()
+        verticalSwipeZoomActive = false
     }
 
     private fun doTranslateReset(imgRect: RectF) {
@@ -1129,6 +1135,8 @@ class PhotoView @JvmOverloads constructor(
             hasOverTranslate = false
             hasMultiTouch = false
             canRotate = false
+            verticalSwipeZoomActive = false
+            verticalSwipeZoomStartY = e.y
             horizontalSwipeX = 0f
             horizontalSwipeY = 0f
             horizontalSwipeTriggered = false
@@ -1142,6 +1150,7 @@ class PhotoView @JvmOverloads constructor(
             velocityX: Float,
             velocityY: Float
         ): Boolean {
+            if (verticalSwipeZoomActive) return false
             if (!hasMultiTouch && mScale <= 1.01f && !horizontalSwipeTriggered &&
                 abs(velocityX) > 500f && abs(velocityX) > abs(velocityY)
             ) {
@@ -1190,6 +1199,29 @@ class PhotoView @JvmOverloads constructor(
             if (!hasMultiTouch && mScale <= 1.01f && !horizontalSwipeTriggered) {
                 horizontalSwipeX += distanceX
                 horizontalSwipeY += distanceY
+            }
+            if (verticalSwipeZoomWhenFit && !hasMultiTouch) {
+                if (!verticalSwipeZoomActive && mScale <= 1.01f && !horizontalSwipeTriggered &&
+                    abs(horizontalSwipeY) > abs(horizontalSwipeX) &&
+                    horizontalSwipeY != 0f
+                ) {
+                    verticalSwipeZoomActive = true
+                    verticalSwipeZoomStartY = e1?.y ?: verticalSwipeZoomStartY
+                }
+                if (verticalSwipeZoomActive) {
+                    val deltaY = e2.y - verticalSwipeZoomStartY
+                    val halfHeight = mWidgetRect.height().coerceAtLeast(1f) / 2f
+                    val targetScale = (1f + (-deltaY / halfHeight) * (mMaxScale - 1f))
+                        .coerceIn(1f, mMaxScale)
+                    if (mTranslate.isRunning) mTranslate.stop()
+                    if (mScale > 0f && abs(targetScale - mScale) > 0.0001f) {
+                        val factor = targetScale / mScale
+                        mScale = targetScale
+                        mAnimMatrix.postScale(factor, factor, mScreenCenter.x, mScreenCenter.y)
+                        executeTranslate()
+                    }
+                    return true
+                }
             }
             var x = distanceX
             var y = distanceY
@@ -1249,18 +1281,17 @@ class PhotoView @JvmOverloads constructor(
             val to: Float
             val imgCx = mImgRect.left + mImgRect.width() / 2
             val imgCy = mImgRect.top + mImgRect.height() / 2
-            mScaleCenter[imgCx] = imgCy
             mRotateCenter[imgCx] = imgCy
             mTranslateX = 0
             mTranslateY = 0
-            if (isZoonUp) {
-                from = mScale
-                to = 1f
-            } else {
-                from = mScale
-                to = mMaxScale
+            val targetScale = photoDoubleTapTargetScale(mScale, mMaxScale)
+            if (targetScale > 1.01f) {
                 mScaleCenter[e.x] = e.y
+            } else {
+                mScaleCenter[imgCx] = imgCy
             }
+            from = mScale
+            to = targetScale
             mTmpMatrix.reset()
             mTmpMatrix.postTranslate(-mBaseRect.left, -mBaseRect.top)
             mTmpMatrix.postTranslate(mRotateCenter.x, mRotateCenter.y)
@@ -1270,7 +1301,6 @@ class PhotoView @JvmOverloads constructor(
             mTmpMatrix.postTranslate(mTranslateX.toFloat(), mTranslateY.toFloat())
             mTmpMatrix.mapRect(mTmpRect, mBaseRect)
             doTranslateReset(mTmpRect)
-            isZoonUp = !isZoonUp
             mTranslate.withScale(from, to)
             mTranslate.start()
             return false
@@ -1305,5 +1335,18 @@ class PhotoView @JvmOverloads constructor(
         }
 
         override fun onScaleEnd(detector: ScaleGestureDetector) {}
+    }
+}
+
+/**
+ * 图片预览双击的两级目标：未到半倍时先放大到最大倍数的一半，再到最大倍数，最后回到 1x。
+ */
+internal fun photoDoubleTapTargetScale(currentScale: Float, maxScale: Float): Float {
+    if (maxScale <= 0f) return 1f
+    val halfScale = maxScale / 2f
+    return when {
+        currentScale < halfScale - 0.05f -> halfScale
+        currentScale < maxScale - 0.05f -> maxScale
+        else -> 1f
     }
 }

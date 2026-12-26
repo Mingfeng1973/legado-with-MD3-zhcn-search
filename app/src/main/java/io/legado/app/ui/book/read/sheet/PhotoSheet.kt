@@ -7,8 +7,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,10 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy
@@ -187,14 +197,16 @@ fun PhotoSheet(
     AppModalBottomSheet(
         show = show,
         onDismissRequest = onDismissRequest,
-        title = sheetTitle,
+        title = null,
         // 禁用抽屉的上下拖拽手势，避免与 PhotoView 的双指缩放/单指平移抢触摸事件
         sheetGesturesEnabled = false,
         showDragHandle = false,
         showSheetBorder = false,
         contentPaddingEnabled = false,
+        fullWindow = true,
         contentWindowInsets = { WindowInsets(0) },
     ) {
+        Box(Modifier.fillMaxSize()) {
         key(galleryVersion) {
             AnimatedContent(
                 targetState = imageIndex,
@@ -215,6 +227,7 @@ fun PhotoSheet(
                         PhotoView(ctx).apply {
                             setMaxScale(8f)
                             clampScaleToRange = true
+                            verticalSwipeZoomWhenFit = true
                             tag = targetSrc
                             loadImage(this, targetSrc)
                             // Long press to save
@@ -243,6 +256,23 @@ fun PhotoSheet(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+        if (galleryReady && images.size > 1) {
+            Text(
+                text = sheetTitle,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp)
+                    .background(
+                        Color.Black.copy(alpha = 0.45f),
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
         }
     }
 }

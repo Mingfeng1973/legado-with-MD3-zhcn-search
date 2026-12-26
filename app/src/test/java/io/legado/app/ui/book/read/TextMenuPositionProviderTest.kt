@@ -28,7 +28,7 @@ class TextMenuPositionProviderTest {
 
     @Test
     fun `growing note stays below selection and clamps instead of flipping above`() {
-        assertEquals(486, position(220).y)
+        assertEquals(499, position(220).y)
         assertEquals(440, position(360).y)
     }
 
@@ -58,7 +58,7 @@ class TextMenuPositionProviderTest {
     @Test
     fun `legacy text menu still flips above selection when necessary`() {
         assertEquals(
-            98,
+            94,
             provider(preferBelow = null).calculatePosition(
                 IntRect.Zero, IntSize(400, 800), LayoutDirection.Ltr, IntSize(392, 360),
             ).y,

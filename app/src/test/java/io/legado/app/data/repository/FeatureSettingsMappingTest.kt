@@ -17,6 +17,7 @@ class FeatureSettingsMappingTest {
         val preferences = mutablePreferencesOf()
 
         assertEquals(AppShellSettings(), preferences.toAppShellSettings())
+        assertEquals(14, AppShellSettings().fontScale)
         assertEquals(ThemeSettings(), preferences.toThemeSettings())
     }
 

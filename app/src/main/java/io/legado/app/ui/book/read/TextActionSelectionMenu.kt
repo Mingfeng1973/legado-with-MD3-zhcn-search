@@ -76,6 +76,8 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import coil3.compose.AsyncImage
 import io.legado.app.R
+import io.legado.app.feature.reader.SelectionHandleRadius
+import io.legado.app.feature.reader.SelectionHandleStrokeWidth
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.ProvideAppDensity
 import io.legado.app.ui.widget.components.icon.AppIcon
@@ -674,9 +676,11 @@ internal class TextMenuPositionProvider(
 
         val marginHorizontal = (16 * density).toInt()
         val marginVertical = (12 * density).toInt()
-        val textMargin = (4 * density).toInt()
-        // ReaderCanvasSurface 的选择柄圆心挂在行底下 7dp，直径再占 14dp。
-        val cursorHandleClearance = (14 * density).toInt()
+        // 手柄圆心在行底下方一个半径处，圆柄外缘还要再占一个半径和一圈描边；
+        // 这里按实际手柄尺寸避让，并额外留出选区与句柄之间的操作空间。
+        val textMargin = (8 * density).toInt()
+        val cursorHandleClearance =
+            ((SelectionHandleRadius * 2 + SelectionHandleStrokeWidth).value * density).roundToInt()
         val bounds = availableBounds?.invoke() ?: IntRect(IntOffset.Zero, windowSize)
         val right = minOf(bounds.right, windowSize.width)
 

@@ -134,6 +134,7 @@ import io.legado.app.feature.reader.core.model.ReaderRect
 import io.legado.app.feature.reader.core.scroll.LongScrollPageWindow
 import io.legado.app.feature.reader.core.scroll.ReaderChapterBoundaryPolicy
 import io.legado.app.feature.reader.core.scroll.ReaderScrollSettlePolicy
+import io.legado.app.feature.reader.core.scroll.ReaderSearchRevealPolicy
 import io.legado.app.feature.reader.core.model.ReaderTextStyle
 import io.legado.app.feature.reader.core.model.ReaderTextBackgroundImage
 import io.legado.app.feature.reader.core.model.ReaderTipAlignment
@@ -221,8 +222,8 @@ import kotlin.math.sin
 
 /** Compose Canvas reader surface. Gesture arbitration and transforms are independent of ReadView. */
 // 把手圆挂在行底部下方、顶端圆周与竖线末端相切；圆区域在拖动命中时视作竖线的延伸。
-private val SelectionHandleRadius = 10.dp
-private val SelectionHandleStrokeWidth = 3.dp
+internal val SelectionHandleRadius = 10.dp
+internal val SelectionHandleStrokeWidth = 3.dp
 private val SelectionHandleColor = Color(0xFF00BFFF)
 private const val SelectionHandleFadeOutMillis = 90
 private const val SelectionHandleFadeInMillis = 140
@@ -666,6 +667,8 @@ fun ReaderCanvasSurface(
         }
     }
     var textSelection by remember { mutableStateOf<ReaderSelection?>(null) }
+    /** 全文搜索命中的落点修正：等目标窗口到位后，若命中在下三分之一则上移。 */
+    var pendingSearchReveal by remember { mutableStateOf<ReaderSelection?>(null) }
     // API 28+ 的平台放大镜直接采样当前 Compose View；未指定 sourceCenter 时会立即隐藏。
     // 采样点始终是正在移动的文字端点，而不是被把手遮挡的手指位置。
     var selectionMagnifierSource by remember { mutableStateOf<Offset?>(null) }
@@ -1360,6 +1363,7 @@ fun ReaderCanvasSurface(
     LaunchedEffect(externalSelectionCancels) {
         externalSelectionCancels.collect {
             textSelection = null
+            pendingSearchReveal = null
             selectionMagnifierSource = null
             selectionDragHandleCenter = null
             selectionDragEndpoint = null
@@ -1388,6 +1392,7 @@ fun ReaderCanvasSurface(
             // 旧 View 的搜索结果即真选区：建选区、带手柄，并按当前窗口弹一次选区菜单。
             clearSelectionForPageChange(ReaderPageChangeOrigin.PROGRAMMATIC)
             textSelection = selection
+            pendingSearchReveal = selection
             selectionMagnifierSource = null
             selectionDragHandleCenter = null
             selectionDragEndpoint = null
@@ -1500,6 +1505,59 @@ fun ReaderCanvasSurface(
             displayOffset = 0f
             applyTransition(ReaderPageTransition())
         }
+    }
+    LaunchedEffect(
+        pendingSearchReveal,
+        textSelection,
+        current.id,
+        current.layoutRevision,
+        transitionMode,
+    ) {
+        val pending = pendingSearchReveal ?: return@LaunchedEffect
+        if (textSelection != pending) {
+            pendingSearchReveal = null
+            return@LaunchedEffect
+        }
+        if (transitionMode != ReaderTransitionMode.SCROLL) {
+            pendingSearchReveal = null
+            return@LaunchedEffect
+        }
+        // 等 current.id 的复位效应先执行完，再基于落定后的窗口/偏移计算位置。
+        withFrameNanos { }
+        val window = currentPageWindow()
+        val page = window.current ?: return@LaunchedEffect
+        if (page.isPlaceholder || page.id.chapterIndex != pending.chapterIndex) {
+            return@LaunchedEffect
+        }
+        val selectionBounds = pageViewportLayout(window)
+            .selectionBounds(pending)
+            .filter { it.page.id == page.id }
+            .map { it.bounds }
+        if (selectionBounds.isEmpty()) return@LaunchedEffect
+
+        val hitCenterY = (selectionBounds.minOf { it.top } +
+                selectionBounds.maxOf { it.bottom }) / 2f
+        val contentHeight = (page.contentBottomPx - page.contentTopPx).coerceAtLeast(1f)
+        val minOffset = if (window.next != null) {
+            -page.scrollExtentPx
+        } else {
+            minOf(0f, contentHeight - page.scrollExtentPx)
+        }
+        val nextOffset = ReaderSearchRevealPolicy.scrollOffsetForLowerThirdHit(
+            hitCenterY = hitCenterY,
+            contentTopY = scrollOffset + page.contentTopPx,
+            contentBottomY = scrollOffset + page.contentBottomPx,
+            currentScrollOffset = scrollOffset,
+            minScrollOffset = minOffset,
+        )
+        if (nextOffset != null) {
+            scrollOffset = nextOffset
+            // 选区和选区菜单按滚动后的位置重新锚定，避免命中上移后菜单停在旧位置。
+            if (selectionMenuVisible) {
+                showSelectionMenu(pending, window)
+            }
+        }
+        pendingSearchReveal = null
     }
     LaunchedEffect(current.layoutRevision) {
         val previousRevision = selectionLayoutRevision
@@ -3391,6 +3449,9 @@ fun ReaderCanvasSurface(
                     externalWindowRevision = { longScrollWindow.revision },
                     nativeGestureHandler = nativeReaderGestureHandler,
                     nativeBodyBridge = nativeBodyBridge,
+                    chapterRubberBandActiveProvider = {
+                        readerTouchActive || chapterResistReturnActive || chapterSnapActive
+                    },
                 )
                 if (chapterSwapSnapshotVisible) {
                     Canvas(Modifier.fillMaxSize()) {
@@ -3923,6 +3984,7 @@ private fun ScrollPageStack(
     /** 原生正文手势宿主；null 时保留旧 Compose 手势路径。 */
     nativeGestureHandler: ((MotionEvent, Int, Int) -> Boolean)? = null,
     nativeBodyBridge: ReaderNativeBodyBridge,
+    chapterRubberBandActiveProvider: () -> Boolean = { false },
 ) {
     // 角色胶囊只跟主题（深浅模式切换），绝不跟正文/高亮样式取色
     val castColorArgb = LegadoTheme.colorScheme.onSurface.toArgb()
@@ -3947,6 +4009,7 @@ private fun ScrollPageStack(
     val latestExternalPageList by rememberUpdatedState(externalPageList)
     val latestExternalWindowRevision by rememberUpdatedState(externalWindowRevision)
     val latestNativeGestureHandler by rememberUpdatedState(nativeGestureHandler)
+    val latestChapterRubberBandActiveProvider by rememberUpdatedState(chapterRubberBandActiveProvider)
     val stablePageCache = remember { mutableMapOf<ReaderPageId, ReaderPage>() }
 
     fun stableScrollPage(source: ReaderPage): ReaderPage {
@@ -4215,6 +4278,9 @@ private fun ScrollPageStack(
                 pageImages[element] ?: latestCachedImage(element)
             }
             val gestureHandler = latestNativeGestureHandler
+            view.setChapterRubberBandActiveProvider {
+                latestChapterRubberBandActiveProvider()
+            }
             view.setGestureHandler(
                 gestureHandler?.let { callback ->
                     ReaderNativeBodyGestureHandler { event, width, height ->

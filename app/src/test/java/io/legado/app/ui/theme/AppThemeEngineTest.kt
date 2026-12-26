@@ -112,6 +112,37 @@ class AppThemeEngineTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun customPaletteHonorsPureBlackSwitch() {
+        RuntimeEnvironment.getApplication().injectAsAppCtx()
+        val configuration = mutableStateOf(
+            AppUiConfiguration(
+                appShell = AppShellSettings(composeEngine = "material"),
+                theme = ThemeSettings(
+                    appTheme = "12",
+                    enableDeepPersonalization = true,
+                    themeColor = 0xFF123456.toInt(),
+                ),
+                isSystemDarkTheme = true,
+            )
+        )
+        var surface = Color.Unspecified
+        compose.setContent {
+            AppTheme(configuration.value, applyBackground = false) {
+                surface = MaterialTheme.colorScheme.surface
+            }
+        }
+        compose.runOnIdle {
+            assertFalse(surface == Color.Black)
+            configuration.value = configuration.value.copy(
+                theme = configuration.value.theme.copy(isPureBlack = true)
+            )
+        }
+        compose.runOnIdle {
+            assertEquals(Color.Black, surface)
+        }
+    }
+
+    @Test
     fun mochiUsesTheCustomPaletteAndLocalOverridesAndInheritsFonts() {
         RuntimeEnvironment.getApplication().injectAsAppCtx()
         val customPrimary = Color(0xFF123456)

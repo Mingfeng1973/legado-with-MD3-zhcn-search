@@ -94,6 +94,11 @@ class BookshelfSettingsMappingTest {
         assertEquals(true, settings.bookshelfShowCustomTags)
         assertEquals(true, settings.bookshelfShowSourceTags)
         assertEquals(true, settings.bookshelfShowWordCount)
+        assertEquals(0, settings.bookshelfLayoutModePortrait)
+        assertEquals(0, settings.bookshelfLayoutModeLandscape)
+        assertEquals(0, settings.bookshelfFolderLayoutModePortrait)
+        assertEquals(0, settings.bookshelfFolderLayoutModeLandscape)
+        assertEquals(100, settings.bookshelfListCoverWidth)
     }
 
     @Test
