@@ -92,7 +92,7 @@ fun FlingTuningPanel() {
                     AppText("启用到电子书", color = Color(0xFF2A2A2A), fontSize = 12.sp)
                     Box(Modifier.weight(1f))
                     AppText(
-                        if (enabledDraft) "已开启" else "关闭（v11 手感）",
+                        if (enabledDraft) "已开启" else "关闭（默认手感）",
                         color = Color(0xFF2F6FA3),
                         fontSize = 12.sp,
                         modifier = Modifier

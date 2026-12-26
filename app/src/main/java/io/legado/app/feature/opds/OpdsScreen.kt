@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +71,7 @@ fun OpdsScreen(
 ) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     val context = LocalContext.current
+    val resources = LocalResources.current
     var showAddServer by remember { mutableStateOf(false) }
     var newServerUrl by remember { mutableStateOf("") }
     var newServerName by remember { mutableStateOf("") }
@@ -93,9 +95,9 @@ fun OpdsScreen(
         effects.collect { effect ->
             when (effect) {
                 is OpdsEffect.ShowToast -> context.toastOnUi(effect.message)
-                is OpdsEffect.ShowToastRes -> context.toastOnUi(context.getString(effect.resId))
+                is OpdsEffect.ShowToastRes -> context.toastOnUi(resources.getString(effect.resId))
                 is OpdsEffect.Downloaded -> context.toastOnUi(
-                    context.getString(R.string.opds_downloaded, effect.title)
+                    resources.getString(R.string.opds_downloaded, effect.title)
                 )
             }
         }
@@ -246,7 +248,10 @@ fun OpdsScreen(
                             vertical = 8.dp,
                         ),
                     ) {
-                        items(state.items, key = { it.key }) { item ->
+                        itemsIndexed(
+                            items = state.items,
+                            key = { index, item -> "${index}:${item.key}" },
+                        ) { _, item ->
                             OpdsItem(
                                 item = item,
                                 onClick = { onIntent(OpdsIntent.OpenEntry(item.entry)) },

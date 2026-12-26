@@ -60,12 +60,10 @@ import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isLocalTxt
-import io.legado.app.model.localBook.LocalBook
 import io.legado.app.help.book.isMarkdown
 import io.legado.app.help.book.isMobi
 import io.legado.app.help.book.removeType
 import io.legado.app.help.config.ReadBookConfig
-import io.legado.app.help.config.ReadStyleResolver
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.source.getSourceType
 import io.legado.app.model.ImageProvider
@@ -621,7 +619,6 @@ class ReadBookViewModel(
     /** 见 [ReadSeekUiState]：底栏进度条/锚点胶囊专用，翻页与拖动每刷新一次都不该重组整屏。 */
     val seekState = _seekState.asStateFlow()
 
-    private var pendingBooksDirReloadChapterList: Boolean = false
     private var deferredReaderFeaturesStarted = false
 
     val isInitFinish: Boolean get() = _uiState.value.isInitFinish
@@ -2201,86 +2198,21 @@ class ReadBookViewModel(
         return bookRepository.getChapter(book.bookUrl, ReadBook.durChapterIndex)
     }
 
-    /**
-     * 注释对照抽屉读取任意章节的标题与正文（UI 不直连 DAO，统一经此处）。
-     */
-    /** 注释面板读色：优先持久化色，未设置回退菜单色 */
-    fun annotationColor(fab: Boolean): Int {
-        val night = ReadStyleResolver.isNightTheme()
-        val cur = readSettingsRepository.currentSettings
-        val saved = if (fab) {
-            if (night) cur.annotationFabColorNight else cur.annotationFabColor
-        } else {
-            if (night) cur.annotationPanelColorNight else cur.annotationPanelColor
-        }
-        return saved.takeIf { it != 0 }
-            ?: if (fab) {
-                // 默认按钮半透明（0xBF≈75%），用户自定义色不受此限
-                (ReadBookConfig.durConfig.menuAccentColor(isNight = night) and 0x00FFFFFF) or 0xBF000000.toInt()
-            } else {
-                // 默认面板近不透明（0xF5≈96%）
-                (ReadBookConfig.durConfig.menuBgColor(isNight = night) and 0x00FFFFFF) or 0xF5000000.toInt()
-            }
+    // 注释样式与对照章节读取归 [ReadAnnotationDelegate]。
+    private val annotationDelegate by lazy {
+        ReadAnnotationDelegate(viewModelScope, readSettingsRepository, bookRepository)
     }
-
-    /** 注释窗字号（sp），默认18 */
-    fun annotationFontSize(): Int =
-        readSettingsRepository.currentSettings.annotationFontSize.takeIf { it in 16..30 } ?: 18
-
-    /** 注释窗字重：0跟随主窗 1正常 2粗 3细 */
-    fun annotationFontWeight(): Int =
-        readSettingsRepository.currentSettings.annotationFontWeight.coerceIn(0, 3)
-
-    fun saveAnnotationFontSize(size: Int) {
-        viewModelScope.launch { readSettingsRepository.setAnnotationFontSize(size.coerceIn(16, 30)) }
-    }
-
-    fun saveAnnotationFontWeight(weight: Int) {
-        viewModelScope.launch { readSettingsRepository.setAnnotationFontWeight(weight) }
-    }
-
-    /** 注释文字颜色：0 表示自动按面板深浅取黑/白 */
-    fun annotationTextColor(): Int {
-        val night = ReadStyleResolver.isNightTheme()
-        val cur = readSettingsRepository.currentSettings
-        return if (night) cur.annotationTextColorNight else cur.annotationTextColor
-    }
-
-    fun saveAnnotationTextColor(color: Int) {
-        val night = ReadStyleResolver.isNightTheme()
-        viewModelScope.launch {
-            if (night) readSettingsRepository.setAnnotationTextColorNight(color)
-            else readSettingsRepository.setAnnotationTextColor(color)
-        }
-    }
-
-    fun saveAnnotationColor(fab: Boolean, color: Int) {
-        val night = ReadStyleResolver.isNightTheme()
-        viewModelScope.launch {
-            if (fab) {
-                if (night) readSettingsRepository.setAnnotationFabColorNight(color)
-                else readSettingsRepository.setAnnotationFabColor(color)
-            } else {
-                if (night) readSettingsRepository.setAnnotationPanelColorNight(color)
-                else readSettingsRepository.setAnnotationPanelColor(color)
-            }
-        }
-    }
-
-    suspend fun loadAnnotationChapter(index: Int): Pair<String, String> {
-        val book = ReadBook.book ?: return "" to ""
-        val chapter = bookRepository.getChapter(book.bookUrl, index) ?: return "" to ""
-        // 本地书按需解析任意章节（不依赖正文是否已缓存），否则翻到未缓存章节会显示空内容
-        val content = withContext(IO) {
-            if (book.isLocal) {
-                LocalBook.getContent(book, chapter)
-                    ?: BookHelp.getContent(book, chapter)
-            } else {
-                BookHelp.getContent(book, chapter)
-            }.orEmpty()
-        }
-        return chapter.title to content
-    }
+    fun annotationColor(fab: Boolean): Int = annotationDelegate.annotationColor(fab)
+    fun annotationFontSize(): Int = annotationDelegate.annotationFontSize()
+    fun annotationFontWeight(): Int = annotationDelegate.annotationFontWeight()
+    fun saveAnnotationFontSize(size: Int) = annotationDelegate.saveAnnotationFontSize(size)
+    fun saveAnnotationFontWeight(weight: Int) = annotationDelegate.saveAnnotationFontWeight(weight)
+    fun annotationTextColor(): Int = annotationDelegate.annotationTextColor()
+    fun saveAnnotationTextColor(color: Int) = annotationDelegate.saveAnnotationTextColor(color)
+    fun saveAnnotationColor(fab: Boolean, color: Int) =
+        annotationDelegate.saveAnnotationColor(fab, color)
+    suspend fun loadAnnotationChapter(index: Int): Pair<String, String> =
+        annotationDelegate.loadAnnotationChapter(index)
 
     // 开书 / 目录 / 换源 / 进度同步归 [ReadBookLoadDelegate]，这里只留外部入口的转发。
 
@@ -2744,43 +2676,21 @@ class ReadBookViewModel(
         }
     }
 
-    private fun requestBooksDirPicker(reloadChapterList: Boolean) {
-        if (!io.legado.app.help.book.StorageAccessPermission.hasAccess()) {
-            pendingBooksDirReloadChapterList = reloadChapterList
-            io.legado.app.help.book.StorageAccessPermission.request(
-                onGranted = {
-                    val book = ReadBook.book
-                    if (book != null) {
-                        if (reloadChapterList) {
-                            loadDelegate.doLoadChapterList(book)
-                        } else {
-                            execute { loadDelegate.initBook(book) }
-                        }
-                    }
-                },
-                onDenied = {
-                    _effects.tryEmit(ReadBookEffect.OpenBooksDirPicker)
-                },
-            )
-            return
-        }
-        pendingBooksDirReloadChapterList = reloadChapterList
-        _effects.tryEmit(ReadBookEffect.OpenBooksDirPicker)
+    private val booksDirPermissionDelegate by lazy {
+        BooksDirPermissionDelegate(
+            scope = viewModelScope,
+            otherSettingsGateway = otherSettingsGateway,
+            onReloadChapterList = { loadDelegate.doLoadChapterList(it) },
+            onInitBook = { execute { loadDelegate.initBook(it) } },
+            onOpenPicker = { _effects.tryEmit(ReadBookEffect.OpenBooksDirPicker) },
+        )
     }
 
-    private fun onBooksDirSelected(uri: Uri) {
-        viewModelScope.launch {
-            otherSettingsGateway.update { it.copy(defaultBookTreeUri = uri.toString()) }
-        }
-        val reloadChapterList = pendingBooksDirReloadChapterList
-        pendingBooksDirReloadChapterList = false
-        val book = ReadBook.book ?: return
-        if (reloadChapterList) {
-            loadDelegate.doLoadChapterList(book)
-        } else {
-            execute { loadDelegate.initBook(book) }
-        }
-    }
+    private fun requestBooksDirPicker(reloadChapterList: Boolean) =
+        booksDirPermissionDelegate.requestBooksDirPicker(reloadChapterList)
+
+    private fun onBooksDirSelected(uri: Uri) =
+        booksDirPermissionDelegate.onBooksDirSelected(uri)
 
     /** 关闭浮层前通知各业务域，再恢复被编辑面板收起的菜单。 */
     private fun dismissActiveSheet() {

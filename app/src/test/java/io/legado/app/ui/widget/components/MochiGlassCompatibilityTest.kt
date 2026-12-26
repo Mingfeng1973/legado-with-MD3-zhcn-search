@@ -3,7 +3,7 @@ package io.legado.app.ui.widget.components
 import android.app.Application
 import android.graphics.Shader
 import android.os.Build
-import androidx.annotation.RequiresApi
+import androidx.test.filters.SdkSuppress
 import androidx.compose.ui.graphics.RenderEffect
 import com.kyant.backdrop.BackdropEffectScope
 import io.legado.app.ui.widget.components.mochi.MochiBackdropCompat
@@ -30,7 +30,7 @@ class MochiGlassCompatibilityTest {
      * 把系统 `RenderEffect` 写回 scope，而不依赖 mochi 的内部类名与方法名。
      */
     @Test
-    @RequiresApi(Build.VERSION_CODES.S)
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
     fun backdropShimAppliesAndroidRenderEffectToTheBackdropScope() {
         var result: RenderEffect? = null
         val scope = Proxy.newProxyInstance(

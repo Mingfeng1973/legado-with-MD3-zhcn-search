@@ -120,6 +120,18 @@ android {
             matchingFallbacks += listOf("release")
             versionNameSuffix = "-noR8"
         }
+        /**
+         * Release-like test package: same release runtime/optimization settings as noR8,
+         * but a parallel application id so it can be installed beside the main build.
+         * It is signed with the release keystore when one is supplied by the build job.
+         */
+        create("releaseTest") {
+            initWith(getByName("noR8"))
+            // google-services.json only has clients for the production and .debug packages;
+            // the test channel stays parallel to production by taking the existing .debug id.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-test"
+        }
         getByName("debug") {
             applicationIdSuffix = ".debug"
             if (project.hasProperty("RELEASE_STORE_FILE")) {
@@ -224,6 +236,7 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.runner)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(libs.bundles.androidTest)
     implementation(libs.kotlin.stdlib)

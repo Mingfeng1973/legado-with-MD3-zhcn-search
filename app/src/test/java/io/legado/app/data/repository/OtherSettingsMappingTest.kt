@@ -9,7 +9,7 @@ import org.junit.Test
 class OtherSettingsMappingTest {
 
     @Test
-    fun `其他设置 27 键写读映射逐字段对应`() {
+    fun `其他设置 29 键写读映射逐字段对应`() {
         otherMappingSamples().forEach { expected ->
             assertEquals(expected.expectedPrefMap(), expected.toPrefMap())
             assertEquals(expected, expected.expectedPrefMap().toTestPreferences().toOtherSettings())
@@ -41,6 +41,8 @@ private fun otherMappingSamples(): List<OtherSettings> {
     val base = OtherSettings(
         updateToVariant = "beta",
         defaultBookTreeUri = "content://books",
+        opdsServers = "servers",
+        opdsCurrentServer = "current",
         sourceEditMaxLine = 123,
         webPort = 4321,
         fontSort = 7,
@@ -83,6 +85,8 @@ private fun OtherSettings.expectedPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.ignoreBatteryPermission to ignoreBatteryPermission,
     PreferKey.firebaseEnable to firebaseEnable,
     PreferKey.defaultBookTreeUri to defaultBookTreeUri,
+    PreferKey.opdsServers to opdsServers,
+    PreferKey.opdsCurrentServer to opdsCurrentServer,
     PreferKey.antiAlias to antiAlias,
     PreferKey.replaceEnableDefault to replaceEnableDefault,
     PreferKey.autoClearExpired to autoClearExpired,
