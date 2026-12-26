@@ -212,7 +212,6 @@ class ReadBookDomainSplitBoundaryTest {
         "_readPreferences" to "阅读偏好流，多屏共用",
         "readBookSyncJob" to "UiState 全量重建的尾随合并，属于宿主渲染节流",
         "backupJob" to "退出/切后台触发的备份任务，绑定宿主生命周期",
-        "pendingBooksDirReloadChapterList" to "跨 Activity Result 回调的参数，由宿主持有",
         "deferredReaderFeaturesStarted" to "入口动画结束后的多域启动协调，属于宿主编排",
         "composePagePosition" to "Compose 阅读页跨帧进度（待下沉：进度/排版域）",
         "composePageContext" to "Compose 跨帧渲染上下文（待下沉：进度/排版域）",
