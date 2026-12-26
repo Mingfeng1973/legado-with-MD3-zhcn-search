@@ -248,7 +248,10 @@ fun OpdsScreen(
                             vertical = 8.dp,
                         ),
                     ) {
-                        items(state.items, key = { it.key }) { item ->
+                        itemsIndexed(
+                            items = state.items,
+                            key = { index, item -> "${index}:${item.key}" },
+                        ) { _, item ->
                             OpdsItem(
                                 item = item,
                                 onClick = { onIntent(OpdsIntent.OpenEntry(item.entry)) },

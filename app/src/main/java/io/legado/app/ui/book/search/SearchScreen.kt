@@ -548,7 +548,9 @@ fun SearchScreen(
                                     ) {
                                         itemsIndexed(
                                             items = state.results,
-                                            key = { _, item -> "${item.book.origin}:${item.book.bookUrl}" }
+                                            key = { index, item ->
+                                                "${item.book.origin}:${item.book.bookUrl}:$index"
+                                            }
                                         ) { index, item ->
                                             val sharedCoverKey = bookCoverSharedElementKey(
                                                 item.book.bookUrl,
@@ -997,7 +999,10 @@ private fun SearchSuggestionPanel(
                 }
             }
 
-            items(visibleHints, key = { it.bookUrl }) { book ->
+            itemsIndexed(
+                items = visibleHints,
+                key = { index, book -> "${book.bookUrl}:$index" },
+            ) { _, book ->
                 SelectionItemCard(
                     modifier = Modifier.animateItem(),
                     title = book.name,
@@ -1192,10 +1197,10 @@ private fun ExpandedSourceSheet(
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(
+            itemsIndexed(
                 items = books,
-                key = { it.bookUrl },
-            ) { book ->
+                key = { index, book -> "${book.bookUrl}:$index" },
+            ) { _, book ->
                 SearchBookListItem(
                     book = book,
                     shelfState = BookShelfState.NOT_IN_SHELF,
